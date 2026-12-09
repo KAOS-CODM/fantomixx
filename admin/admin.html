@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Fantomixx — Content workspace</title>
+    <link rel="stylesheet" href="/admin-assets/admin.css">
+  </head>
+  <body class="admin-page">
+    <header class="admin-topbar">
+      <a class="admin-brand" href="/index">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+      <nav class="admin-nav" aria-label="Workspace sections">
+        <a href="#list">Library</a>
+        <a href="#users">Users</a>
+        <a href="#createUpdateComic">Comic details</a>
+        <a href="#uploadChapters">Chapter uploads</a>
+      </nav>
+      <button id="logoutBtn" class="button button--quiet" type="button">Log out</button>
+    </header>
+
+    <main class="admin-shell">
+      <section class="admin-intro">
+        <div>
+          <p class="eyebrow">Manage your catalog</p>
+          <h1>Content workspace</h1>
+          <p>Update comic information, covers and chapter files from one place.</p>
+        </div>
+        <a class="button button--quiet" href="/comic">View public library</a>
+      </section>
+
+      <section id="list" class="admin-section">
+        <div class="admin-section__heading">
+          <div>
+            <p class="eyebrow">Your catalog</p>
+            <h2>All comics</h2>
+          </div>
+          <div class="admin-inline-actions">
+            <span id="listMsg" class="admin-message" role="status"></span>
+            <button id="refreshList" class="button button--quiet" type="button">Refresh list</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table id="comicsTable">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Title</th>
+                <th scope="col">Status</th>
+                <th scope="col">Author</th>
+                <th scope="col">Chapters</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="users" class="admin-section">
+        <div class="admin-section__heading">
+          <div>
+            <p class="eyebrow">Account access</p>
+            <h2>User management</h2>
+          </div>
+          <div class="admin-inline-actions">
+            <span id="usersMsg" class="admin-message" role="status"></span>
+            <button id="refreshUsers" class="button button--quiet" type="button">Refresh users</button>
+          </div>
+        </div>
+
+        <div class="admin-user-toolbar">
+          <div class="field">
+            <label for="userSearch">Search accounts</label>
+            <input id="userSearch" type="search" placeholder="Name, email or ID">
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table id="usersTable">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Username</th>
+                <th scope="col">Email</th>
+                <th scope="col">Role</th>
+                <th scope="col">Status</th>
+                <th scope="col">Registered</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <nav class="admin-pagination" aria-label="User pages">
+          <button id="usersPrevious" class="button button--quiet" type="button">Previous</button>
+          <span id="usersPageInfo" aria-live="polite"></span>
+          <button id="usersNext" class="button button--quiet" type="button">Next</button>
+        </nav>
+      </section>
+
+      <section id="createUpdateComic" class="admin-section">
+        <div class="admin-section__heading">
+          <div>
+            <p class="eyebrow">Catalog entry</p>
+            <h2>Comic details</h2>
+          </div>
+        </div>
+
+        <div class="admin-import">
+          <div>
+            <label for="xmlFile">Load metadata from XML</label>
+            <input id="xmlFile" type="file" accept=".xml">
+          </div>
+          <div class="admin-inline-actions">
+            <button id="uploadXmlBtn" class="button button--quiet" type="button">Load XML</button>
+            <button id="downloadXmlTemplate" class="button button--quiet" type="button">Download template</button>
+          </div>
+          <span id="xmlMsg" class="admin-message" role="status"></span>
+        </div>
+
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="c_id">Comic ID <span>(leave blank to create)</span></label>
+            <input id="c_id" type="text" placeholder="Existing record ID">
+          </div>
+          <div class="field">
+            <label for="c_title">Title</label>
+            <input id="c_title" type="text" placeholder="Comic title">
+          </div>
+          <div class="field">
+            <label for="c_status">Publication status</label>
+            <input id="c_status" type="text" placeholder="Ongoing or completed">
+          </div>
+          <div class="field">
+            <label for="c_author">Author</label>
+            <input id="c_author" type="text" placeholder="Author name">
+          </div>
+          <div class="field">
+            <label for="c_penciller">Artist</label>
+            <input id="c_penciller" type="text" placeholder="Artist name">
+          </div>
+          <div class="field">
+            <label for="c_source">Source</label>
+            <input id="c_source" type="text" placeholder="Source or publisher">
+          </div>
+          <div class="field field--wide">
+            <label for="c_genre">Genres <span>(separate with commas)</span></label>
+            <input id="c_genre" type="text" placeholder="Action, fantasy">
+          </div>
+          <div class="field field--wide">
+            <label for="c_description">Synopsis</label>
+            <textarea id="c_description" placeholder="A short overview of the comic"></textarea>
+          </div>
+          <div class="field field--wide">
+            <label for="c_shortdescription">Short description</label>
+            <textarea id="c_shortdescription" placeholder="A concise summary"></textarea>
+          </div>
+        </div>
+
+        <div class="admin-form-actions">
+          <button id="saveComic" class="button" type="button">Save details</button>
+          <span id="comicMsg" class="admin-message" role="status"></span>
+        </div>
+
+        <div class="admin-cover-upload">
+          <div class="field">
+            <label for="coverFile">Cover image</label>
+            <input id="coverFile" type="file" accept=".jpg,.jpeg,.png,.webp">
+          </div>
+          <button id="uploadCoverBtn" class="button button--quiet" type="button">Upload cover</button>
+          <span id="coverMsg" class="admin-message" role="status"></span>
+        </div>
+      </section>
+
+      <section id="uploadChapters" class="admin-section">
+        <div class="admin-section__heading">
+          <div>
+            <p class="eyebrow">Add reading content</p>
+            <h2>Upload chapters</h2>
+          </div>
+        </div>
+        <p class="admin-note">Choose a comic and one or more CBZ archives. If chapter details are omitted, the chapter number is inferred from the filename. You can optionally map filenames to chapter IDs and titles with JSON.</p>
+
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="u_comic_id">Comic ID</label>
+            <input id="u_comic_id" type="text" placeholder="Existing comic ID">
+          </div>
+          <div class="field">
+            <label for="cbzFiles">CBZ files</label>
+            <input id="cbzFiles" type="file" accept=".cbz" multiple>
+          </div>
+          <div class="field field--wide">
+            <label for="chaptersMeta">Optional chapter mapping <span>(JSON)</span></label>
+            <textarea id="chaptersMeta" placeholder='{"Chapter 1.cbz":{"chapterId":"1","title":"Prologue"}}'></textarea>
+          </div>
+        </div>
+        <div class="admin-form-actions">
+          <button id="uploadChBtn" class="button" type="button">Upload chapters</button>
+          <span id="uploadMsg" class="admin-message" role="status"></span>
+        </div>
+        <pre id="uploadResults" class="upload-results" aria-live="polite"></pre>
+      </section>
+    </main>
+
+    <div id="popup" class="popup-overlay" role="dialog" aria-modal="true" aria-labelledby="popupTitle">
+      <div class="popup-card">
+        <div class="popup-header">
+          <h2 id="popupTitle">Chapters</h2>
+          <button id="closePopup" class="close-popup" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="popup-content">
+          <ul id="chapterList"></ul>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/admin-assets/admin.js"></script>
+  </body>
+</html>

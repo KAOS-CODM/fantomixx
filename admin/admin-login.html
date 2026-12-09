@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Admin sign in — Fantomixx</title>
+    <link rel="stylesheet" href="/admin-assets/admin.css">
+  </head>
+  <body class="admin-login-page">
+    <main class="login-shell">
+      <a class="admin-brand login-brand" href="/index">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+      <section class="login-card">
+        <p class="eyebrow">Restricted access</p>
+        <h1>Welcome back</h1>
+        <p>Sign in to manage the comic library.</p>
+        <div class="field">
+          <label for="username">Email address</label>
+          <input type="email" id="username" autocomplete="username" placeholder="you@example.com" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input type="password" id="password" autocomplete="current-password" placeholder="Enter your password" required>
+        </div>
+        <button id="loginBtn" class="button login-button" type="button">Sign in</button>
+        <p id="errorMsg" class="login-error" role="alert" aria-live="polite"></p>
+      </section>
+      <a class="login-return" href="/index">Return to Fantomixx</a>
+    </main>
+    <script type="module" src="/admin-assets/login.js"></script>
+  </body>
+</html>
