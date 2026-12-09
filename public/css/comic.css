@@ -1,0 +1,156 @@
+.catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.5rem 0 1.25rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.catalog-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.filter-control {
+  min-width: 145px;
+  padding: 0 0.75rem;
+  cursor: pointer;
+}
+
+.catalog-count {
+  margin: 0 0 0 auto;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.comic-card {
+  min-width: 0;
+}
+
+.comic-card__link {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+}
+
+.comic-card__cover {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(244, 239, 242, 0.13);
+  border-radius: 7px;
+  background: #211d24;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+}
+
+.comic-card__cover::after {
+  position: absolute;
+  inset: 45% 0 0;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.15));
+  content: "";
+  pointer-events: none;
+}
+
+.comic-card__cover img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  transition: transform 260ms ease, filter 260ms ease;
+}
+
+.comic-card__link:hover .comic-card__cover img,
+.comic-card__link:focus-visible .comic-card__cover img {
+  filter: brightness(1.06);
+  transform: scale(1.035);
+}
+
+.comic-card__link:focus-visible {
+  outline-offset: 5px;
+}
+
+.comic-card__details {
+  padding: 0.7rem 0.1rem 0;
+}
+
+.comic-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--paper);
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.comic-card__meta {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.comic-card__resume {
+  position: absolute;
+  right: 0.55rem;
+  top: 0.55rem;
+  left: 0.55rem;
+  padding: 0.4rem 0.55rem;
+  border-left: 2px solid var(--crimson);
+  background: rgba(16, 14, 18, 0.92);
+  color: var(--paper);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.catalog-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.catalog-pagination button {
+  min-width: 92px;
+}
+
+.catalog-pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  transform: none;
+}
+
+@media (max-width: 560px) {
+  .catalog-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .catalog-toolbar label {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .filter-control {
+    width: 100%;
+  }
+
+  .catalog-count {
+    margin: 0;
+  }
+}

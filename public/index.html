@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <meta name="description" content="Discover comics, explore new genres and read at your own pace with Fantomixx.">
+    <title>Fantomixx — Comics worth getting lost in</title>
+    <link rel="icon" href="images/logo.webp">
+    <link rel="manifest" href="/site.webmanifest">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/comic.css">
+    <link rel="stylesheet" href="css/welcome.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home">
+        <img src="images/logo.webp" alt="">
+        <span>Fantomixx</span>
+      </a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+
+    <main class="page-wrapper home-main">
+      <section class="home-feature" aria-labelledby="home-title">
+        <div class="home-feature__copy">
+          <p class="eyebrow">A library made for getting lost</p>
+          <h1 id="home-title">Find your next world.</h1>
+          <p>Discover comics across genres, open a chapter and settle into the story.</p>
+          <div class="home-feature__actions">
+            <a class="button" href="/comic">Browse the library</a>
+            <a class="button button--quiet" id="featured-link" href="/comic">Explore the spotlight</a>
+          </div>
+        </div>
+        <div class="featured-comic" id="featured-comic" aria-live="polite">
+          <div class="loading-state" role="status"><span class="spinner" aria-hidden="true"></span>Finding a story for you…</div>
+        </div>
+      </section>
+
+      <section class="home-section" id="continue-section" aria-labelledby="continue-heading" hidden>
+        <div class="home-section__heading">
+          <div>
+            <p class="eyebrow">Pick up where you left off</p>
+            <h2 id="continue-heading">Continue reading</h2>
+          </div>
+        </div>
+        <div class="comic-grid" id="continue-reading"></div>
+      </section>
+
+      <section class="home-section" aria-labelledby="recent-heading">
+        <div class="home-section__heading">
+          <div>
+            <p class="eyebrow">Fresh on the shelf</p>
+            <h2 id="recent-heading">More from the library</h2>
+          </div>
+          <a href="/latest">See all new arrivals</a>
+        </div>
+        <div class="comic-grid" id="recent-comics" aria-live="polite">
+          <p class="loading-state" role="status">Loading recently added comics…</p>
+        </div>
+      </section>
+
+      <section class="home-section" aria-labelledby="genres-heading">
+        <div class="home-section__heading">
+          <div>
+            <p class="eyebrow">Find your next read</p>
+            <h2 id="genres-heading">Browse by genre</h2>
+          </div>
+          <a href="/genres">All genres</a>
+        </div>
+        <div class="genre-discovery" id="home-genres" aria-live="polite">
+          <p class="loading-state" role="status">Loading genres…</p>
+        </div>
+      </section>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="js/config.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/welcome.js"></script>
+    <script src="js/search-bar.js"></script>
+    <script src="js/nav.js"></script>
+    <script src="js/footer.js"></script>
+  </body>
+</html>

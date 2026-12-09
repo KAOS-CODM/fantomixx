@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Genres — Fantomixx</title>
+    <link rel="icon" href="images/logo.webp">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/genres.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home">
+        <img src="images/logo.webp" alt="">
+        <span>Fantomixx</span>
+      </a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+
+    <main class="page-wrapper">
+      <section class="section-heading">
+        <div>
+          <p class="eyebrow">Follow the feeling</p>
+          <h1>Browse genres</h1>
+          <p>Every genre is built from comics already in the library.</p>
+        </div>
+      </section>
+      <div id="genres-container" class="genres-grid" aria-live="polite">
+        <p class="loading-state" role="status">Loading genres…</p>
+      </div>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="js/config.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/genres.js"></script>
+    <script src="js/search-bar.js"></script>
+    <script src="js/nav.js"></script>
+    <script src="js/footer.js"></script>
+  </body>
+</html>

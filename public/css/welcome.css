@@ -1,0 +1,181 @@
+.home-main {
+  padding-top: 1.25rem;
+}
+
+.home-feature {
+  position: relative;
+  display: grid;
+  min-height: min(660px, calc(100svh - 100px));
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 0.72fr);
+  align-items: center;
+  gap: clamp(2rem, 7vw, 7rem);
+  overflow: hidden;
+  padding: clamp(2rem, 7vw, 6.5rem);
+  border: 1px solid rgba(244, 239, 242, 0.1);
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 75% 40%, rgba(114, 73, 113, 0.25), transparent 34rem),
+    linear-gradient(115deg, #1d1920, #151218 58%, #21171c);
+}
+
+.home-feature::before {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--crimson), transparent);
+  content: "";
+  opacity: 0.7;
+}
+
+.home-feature__copy {
+  position: relative;
+  z-index: 1;
+  max-width: 650px;
+}
+
+.home-feature__copy h1 {
+  max-width: 10ch;
+  margin-bottom: 1rem;
+  font-size: clamp(3.7rem, 8vw, 7.8rem);
+  letter-spacing: -0.035em;
+}
+
+.home-feature__copy > p:not(.eyebrow) {
+  max-width: 38rem;
+  margin-bottom: 1.8rem;
+  font-size: clamp(1rem, 1.7vw, 1.2rem);
+}
+
+.home-feature__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.featured-comic {
+  position: relative;
+  width: min(100%, 360px);
+  justify-self: center;
+  transform: rotate(2deg);
+}
+
+.featured-comic__link {
+  display: block;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  background: #080709;
+  box-shadow: 22px 26px 70px rgba(0, 0, 0, 0.52);
+  transition: transform 220ms ease, box-shadow 220ms ease;
+}
+
+.featured-comic__link:hover {
+  box-shadow: 30px 34px 78px rgba(0, 0, 0, 0.6);
+  transform: translateY(-5px) rotate(-1deg);
+}
+
+.featured-comic img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+}
+
+.featured-comic__caption {
+  position: absolute;
+  right: -1.2rem;
+  bottom: 1.25rem;
+  left: 1.25rem;
+  padding: 1rem 1.1rem;
+  border-left: 3px solid var(--crimson);
+  background: rgba(16, 14, 18, 0.94);
+}
+
+.featured-comic__caption strong {
+  display: block;
+  color: var(--paper);
+  font-family: 'Barlow Condensed', Impact, sans-serif;
+  font-size: 1.45rem;
+  line-height: 1.1;
+}
+
+.featured-comic__caption span {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.home-section {
+  margin-top: clamp(3rem, 7vw, 5.5rem);
+}
+
+.home-section__heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.home-section__heading h2 {
+  margin: 0;
+  font-size: clamp(2.2rem, 4vw, 3.2rem);
+}
+
+.home-section__heading a {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.home-section__heading a:hover {
+  color: var(--paper);
+}
+
+.genre-discovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.genre-chip {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--paper);
+  font-weight: 600;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.genre-chip:hover {
+  border-color: var(--crimson);
+  background: var(--surface-raised);
+}
+
+@media (max-width: 720px) {
+  .home-feature {
+    min-height: 0;
+    grid-template-columns: 1fr;
+    gap: 2rem;
+    padding: clamp(1.5rem, 7vw, 3rem);
+  }
+
+  .home-feature__copy h1 {
+    max-width: 9ch;
+    font-size: clamp(3.4rem, 15vw, 5.5rem);
+  }
+
+  .featured-comic {
+    width: min(68%, 290px);
+  }
+
+  .featured-comic__caption {
+    right: -0.8rem;
+  }
+
+}

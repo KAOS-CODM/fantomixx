@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Reader accounts — Fantomixx</title>
+    <link rel="icon" href="images/logo.webp">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/genres.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home"><img src="images/logo.webp" alt=""><span>Fantomixx</span></a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+    <main class="page-wrapper">
+      <section class="text-page-heading">
+        <p class="eyebrow">For every kind of reader</p>
+        <h1>Reader accounts</h1>
+        <p>Explore the library without signing in. Your reading progress is saved on this device.</p>
+      </section>
+      <article class="content-panel">
+        <div class="auth-switch" role="tablist" aria-label="Reader account actions">
+          <button id="authLoginTab" type="button" role="tab" aria-selected="true">Sign in</button>
+          <button id="authRegisterTab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <form id="authLoginForm" class="auth-form">
+          <div class="field">
+            <label for="authLoginEmail">Email address</label>
+            <input id="authLoginEmail" type="email" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="authLoginPassword">Password</label>
+            <input id="authLoginPassword" type="password" autocomplete="current-password" required>
+          </div>
+          <button class="button" type="submit">Sign in</button>
+        </form>
+        <form id="authRegisterForm" class="auth-form" hidden>
+          <div class="field">
+            <label for="authName">Display name</label>
+            <input id="authName" type="text" autocomplete="name">
+          </div>
+          <div class="field">
+            <label for="authRegisterEmail">Email address</label>
+            <input id="authRegisterEmail" type="email" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="authRegisterPassword">Password</label>
+            <input id="authRegisterPassword" type="password" autocomplete="new-password" minlength="8" required>
+          </div>
+          <button class="button" type="submit">Create account</button>
+        </form>
+        <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
+      </article>
+    </main>
+    <div id="dynamic-footer"></div>
+    <script src="js/config.js"></script>
+    <script src="js/nav.js"></script>
+    <script src="js/search-bar.js"></script>
+    <script src="js/footer.js"></script>
+    <script src="js/auth.js"></script>
+  </body>
+</html>

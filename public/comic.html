@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Comic Library — Fantomixx</title>
+    <link rel="icon" href="images/logo.webp">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/comic.css">
+  </head>
+  <body data-catalog-mode="library">
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home">
+        <img src="images/logo.webp" alt="">
+        <span>Fantomixx</span>
+      </a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+
+    <main class="page-wrapper">
+      <section class="section-heading">
+        <div>
+          <p class="eyebrow">The Fantomixx collection</p>
+          <h1>Comic library</h1>
+          <p>Find a new series, revisit a favorite, or follow a genre wherever it leads.</p>
+        </div>
+        <a class="button button--quiet" href="/genres">Explore genres</a>
+      </section>
+
+      <div class="catalog-toolbar" aria-label="Comic filters">
+        <label>Genre
+          <select class="filter-control" id="genre-filter">
+            <option value="">All genres</option>
+          </select>
+        </label>
+        <label>Status
+          <select class="filter-control" id="status-filter">
+            <option value="">Any status</option>
+          </select>
+        </label>
+        <label>Sort by
+          <select class="filter-control" id="sort-filter">
+            <option value="newest">Recently added</option>
+            <option value="oldest">Oldest first</option>
+            <option value="title">Title A–Z</option>
+          </select>
+        </label>
+        <p class="catalog-count" id="catalog-count" aria-live="polite"></p>
+      </div>
+
+      <section id="comic-list" class="comic-grid" aria-label="Comics" aria-live="polite">
+        <p class="loading-state" role="status">Loading comics…</p>
+      </section>
+      <nav class="catalog-pagination" id="catalog-pagination" aria-label="Comic pages" hidden>
+        <button class="button button--quiet" id="catalog-previous" type="button">Previous</button>
+        <span id="catalog-page-info" aria-live="polite"></span>
+        <button class="button button--quiet" id="catalog-next" type="button">Next</button>
+      </nav>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="js/config.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/comic.js"></script>
+    <script src="js/search-bar.js"></script>
+    <script src="js/nav.js"></script>
+    <script src="js/footer.js"></script>
+  </body>
+</html>

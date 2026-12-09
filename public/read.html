@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Reading — Fantomixx</title>
+    <link rel="icon" href="images/logo.webp">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/read.css">
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  </head>
+  <body class="reader-page">
+    <header class="reader-brandbar">
+      <a class="brand" href="/index" aria-label="Fantomixx home">
+        <img src="images/logo.webp" alt="">
+        <span>Fantomixx</span>
+      </a>
+      <a href="/comic" class="reader-exit">Exit reader</a>
+    </header>
+
+    <main class="reader-main">
+      <div id="reader-container" aria-live="polite">
+        <p class="loading-state" role="status">Preparing your chapter…</p>
+      </div>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="js/config.js"></script>
+    <script src="js/read.js"></script>
+    <script src="js/footer.js"></script>
+  </body>
+</html>
