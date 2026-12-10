@@ -8,7 +8,9 @@ import { fileURLToPath } from 'url';
 import multer from 'multer';
 import session from 'express-session';
 import bodyParser from 'body-parser';
+import { createHash, randomBytes } from 'node:crypto';
 import { pb, createPocketBaseClient } from './pb.js';
+import { registerEngagementRoutes } from './engagement.js';
 import {
   aiCatalog,
   getBaseUrl,
@@ -21,9 +23,14 @@ import {
 dotenv.config();
 
 const PORT = process.env.PORT || 3000;
+const SESSION_SECRET = process.env.SESSION_SECRET;
+if (!SESSION_SECRET || SESSION_SECRET.length < 24 || /your-secret|change-me|secret-key/i.test(SESSION_SECRET)) {
+  throw new Error('Configure a stable, high-entropy SESSION_SECRET of at least 24 characters.');
+}
 const app = express();
 app.set('trust proxy', 1);
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,7 +52,7 @@ app.use((req, res, next) => {
 
 app.use(bodyParser.json());
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'your-secret-key',
+  secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
   cookie: {
@@ -86,6 +93,140 @@ async function getSuperuserClient() {
   }
 }
 
+function normalizeUserRole(record, collectionName) {
+  return record.role === 'admin' && ['admins', 'users'].includes(collectionName)
+    ? 'admin'
+    : 'user';
+}
+
+function normalizeAccountStatus(record) {
+  return record.active !== false;
+}
+
+function getPasswordResetBaseUrl(req) {
+  const host = req.get('host') || '';
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(host)) {
+    return `${req.protocol}://${host}`;
+  }
+  return PUBLIC_BASE_URL || getBaseUrl(req);
+}
+
+async function getAuthenticatedAccount(req) {
+  const session = req.session;
+  const collectionName = session?.userCollection || (session?.isAdmin ? session.adminCollection : null);
+  const id = session?.userId || (session?.isAdmin ? session.adminId : null);
+  if (!id || !['users', 'admins'].includes(collectionName)) return null;
+
+  try {
+    const adminPB = await getSuperuserClient();
+    const record = await adminPB.collection(collectionName).getOne(id, { requestKey: null });
+    if (!normalizeAccountStatus(record)) {
+      delete session.userId;
+      delete session.userCollection;
+      delete session.userRole;
+      delete session.adminId;
+      delete session.adminCollection;
+      session.isAdmin = false;
+      return null;
+    }
+
+    const role = normalizeUserRole(record, collectionName);
+    session.userRole = role;
+    session.isAdmin = role === 'admin';
+    if (session.isAdmin) {
+      session.adminId = record.id;
+      session.adminCollection = collectionName;
+    } else {
+      delete session.adminId;
+      delete session.adminCollection;
+      delete session.role;
+    }
+
+    return {
+      id: record.id,
+      collectionName,
+      email: record.email || null,
+      name: typeof record.name === 'string' ? record.name : '',
+      role,
+      created: record.created || null
+    };
+  } catch (error) {
+    if (error?.status === 404) {
+      delete session.userId;
+      delete session.userCollection;
+      delete session.userRole;
+      delete session.adminId;
+      delete session.adminCollection;
+      session.isAdmin = false;
+      return null;
+    }
+    throw error;
+  }
+}
+
+function regenerateSession(req) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate(error => error ? reject(error) : resolve());
+  });
+}
+
+function saveSession(req) {
+  return new Promise((resolve, reject) => {
+    req.session.save(error => error ? reject(error) : resolve());
+  });
+}
+
+async function establishAuthenticatedSession(req, record, collectionName, rememberMe = false) {
+  await regenerateSession(req);
+  const role = normalizeUserRole(record, collectionName);
+  req.session.userId = record.id;
+  req.session.userCollection = collectionName;
+  req.session.userRole = role;
+  req.session.cookie.maxAge = rememberMe ? 30 * 24 * 60 * 60 * 1000 : null;
+
+  if (role === 'admin' && normalizeAccountStatus(record)) {
+    req.session.isAdmin = true;
+    req.session.adminId = record.id;
+    req.session.adminCollection = collectionName;
+  }
+
+  await saveSession(req);
+  return role;
+}
+
+async function requireAuthenticatedAccount(req, res, next) {
+  try {
+    const account = await getAuthenticatedAccount(req);
+    if (!account) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+    req.authenticatedAccount = account;
+    return next();
+  } catch (error) {
+    console.error('Account authorization failed:', error.message || error);
+    return res.status(500).json({ error: 'Could not verify the account session.' });
+  }
+}
+
+async function requireAuthenticatedPage(req, res, next) {
+  try {
+    const account = await getAuthenticatedAccount(req);
+    if (!account) {
+      const returnTo = encodeURIComponent(`${req.path}${req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}`);
+      return res.redirect(`/login?next=${returnTo}`);
+    }
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex, nofollow'
+    });
+    req.authenticatedAccount = account;
+    return next();
+  } catch (error) {
+    console.error('Account page authorization failed:', error.message || error);
+    return res.status(500).send('Could not verify the account session.');
+  }
+}
+
 function getRequestOrigin(req) {
   const forwardedProtocol = req.get('x-forwarded-proto');
   const protocol = forwardedProtocol
@@ -117,14 +258,20 @@ function authRateLimit({ windowMs = 15 * 60 * 1000, limit = 10 } = {}) {
     const key = `${req.ip}:${req.path}`;
     const now = Date.now();
     const entry = authRateLimits.get(key);
-    if (!entry || now - entry.startedAt >= windowMs) {
-      authRateLimits.set(key, { startedAt: now, count: 1 });
-      return next();
+    if (!entry || now >= entry.resetAt) {
+      authRateLimits.set(key, { resetAt: now + windowMs, count: 1 });
+    } else {
+      entry.count += 1;
+      if (entry.count > limit) {
+        res.set('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+        return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+      }
     }
-    entry.count += 1;
-    if (entry.count > limit) {
-      res.set('Retry-After', String(Math.ceil((windowMs - (now - entry.startedAt)) / 1000)));
-      return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+
+    if (authRateLimits.size > 5000) {
+      for (const [candidate, value] of authRateLimits) {
+        if (now >= value.resetAt) authRateLimits.delete(candidate);
+      }
     }
     next();
   };
@@ -205,96 +352,382 @@ app.post('/api/auth/register', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 
   try {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
+    const passwordConfirm = String(req.body?.passwordConfirm || '');
     const name = String(req.body?.name || '').trim();
 
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
     }
-    if (password.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (!name || Array.from(name).length > 60) {
+      return res.status(400).json({ error: 'Name must contain 1 to 60 characters.' });
+    }
+    if (Buffer.byteLength(password, 'utf8') < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ error: 'Password must be between 8 and 72 bytes.' });
+    }
+    if (password !== passwordConfirm) {
+      return res.status(400).json({ error: 'Passwords do not match.' });
     }
 
     const adminPB = await getSuperuserClient();
+    const usersCollection = await adminPB.collections.getOne('users', { requestKey: null });
+    const verificationRequired = /\bverified\s*=\s*true\b/i.test(usersCollection.options?.authRule || '');
     const user = await adminPB.collection('users').create({
       email,
       password,
       passwordConfirm: password,
-      name: name || email.split('@')[0],
+      name,
       role: 'user',
       active: true,
       emailVisibility: false,
       verified: false
     }, { requestKey: null });
 
+    let verificationEmailSent = false;
+    if (verificationRequired) {
+      const verificationClient = createPocketBaseClient();
+      verificationClient.autoCancellation(false);
+      try {
+        verificationEmailSent = await verificationClient
+          .collection('users')
+          .requestVerification(email, { requestKey: null });
+      } catch (verificationError) {
+        console.error('New reader verification email could not be sent:', verificationError?.status || 'unknown');
+      }
+    }
+
     res.status(201).json({
       ok: true,
+      verificationRequired,
+      verificationEmailSent,
       user: {
         id: user.id,
         email: user.email,
-        name: user.name || null,
+        name: user.name,
         role: 'user'
       }
     });
   } catch (error) {
     if (error?.status === 400) {
-      return res.status(409).json({ error: 'An account with this email already exists or the details are invalid' });
+      const fieldErrors = Object.values(error?.response?.data || {});
+      if (fieldErrors.some(fieldError => fieldError?.code === 'validation_not_unique')) {
+        return res.status(409).json({ error: 'An account with this email already exists.' });
+      }
+      return res.status(400).json({ error: 'The account details could not be accepted.' });
     }
     console.error('Reader registration failed:', error.message || error);
-    res.status(500).json({ error: 'Registration failed' });
+    res.status(500).json({ error: 'Registration failed.' });
   }
 });
 
 app.post('/api/auth/login', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }), async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const rememberMe = req.body?.rememberMe === true;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  let authData = null;
+  let collectionName = null;
+  let authError = null;
   try {
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
+    for (const candidateCollection of ['users', 'admins']) {
+      const loginClient = createPocketBaseClient();
+      loginClient.autoCancellation(false);
+      try {
+        authData = await loginClient
+          .collection(candidateCollection)
+          .authWithPassword(email, password, { requestKey: null });
+        collectionName = candidateCollection;
+        break;
+      } catch (error) {
+        authError = error;
+      }
     }
 
-    const loginClient = createPocketBaseClient();
-    loginClient.autoCancellation(false);
-    const authData = await loginClient.collection('users').authWithPassword(email, password, { requestKey: null });
-    if (authData.record.active === false) {
-      return res.status(403).json({ error: 'Account disabled' });
+    if (!authData || !collectionName) {
+      if (authError?.status === 403) {
+        return res.status(403).json({
+          error: 'This account cannot sign in. If email verification is required, use the verification link we sent.'
+        });
+      }
+      return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    req.session.userId = authData.record.id;
-    req.session.userCollection = 'users';
-    req.session.userRole = 'user';
+    const authoritativeRecord = await (await getSuperuserClient())
+      .collection(collectionName)
+      .getOne(authData.record.id, { requestKey: null });
+    if (!normalizeAccountStatus(authoritativeRecord)) {
+      return res.status(403).json({ error: 'This account is disabled.' });
+    }
+
+    const role = await establishAuthenticatedSession(req, authoritativeRecord, collectionName, rememberMe);
 
     res.json({
       ok: true,
       user: {
-        id: authData.record.id,
-        email: authData.record.email,
-        name: authData.record.name || null,
-        role: 'user'
+        id: authoritativeRecord.id,
+        email: authoritativeRecord.email,
+        name: authoritativeRecord.name || null,
+        role
       }
     });
   } catch (error) {
-    res.status(401).json({ error: 'Invalid credentials' });
+    console.error('Reader sign-in failed:', error.message || error);
+    res.status(500).json({ error: 'Sign-in could not be completed.' });
   }
 });
 
-app.get('/api/auth/session', (req, res) => {
-  if (!req.session?.userId) {
-    return res.status(401).json({ isAuthenticated: false });
+app.post('/api/auth/verification', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 5 }), async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
   }
-  res.json({
-    isAuthenticated: true,
-    user: {
-      id: req.session.userId,
-      role: req.session.userRole || 'user'
+
+  const verificationClient = createPocketBaseClient();
+  verificationClient.autoCancellation(false);
+  try {
+    await verificationClient.collection('users').requestVerification(email, { requestKey: null });
+  } catch (error) {
+    if (error?.status !== 400 && error?.status !== 404) {
+      console.error('Reader verification request failed:', error?.status || 'unknown');
     }
+  }
+  return res.status(202).json({
+    ok: true,
+    message: 'If that account needs verification, instructions will be sent to its email address.'
   });
 });
 
+app.post('/api/auth/password-reset', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 5 }), async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+
+  const emailJs = {
+    serviceId: process.env.EMAILJS_SERVICE_ID?.trim(),
+    templateId: process.env.EMAILJS_TEMPLATE_ID?.trim(),
+    publicKey: process.env.EMAILJS_PUBLIC_KEY?.trim(),
+    privateKey: process.env.EMAILJS_PRIVATE_KEY?.trim()
+  };
+  if (Object.values(emailJs).some(value => !value)) {
+    return res.status(503).json({ error: 'Password reset email is not configured on this server.' });
+  }
+
+  try {
+    const adminPB = await getSuperuserClient();
+    let account = null;
+    let accountCollection = null;
+    for (const candidate of ['users', 'admins']) {
+      try {
+        const matches = await adminPB.collection(candidate).getFullList({
+          filter: adminPB.filter('email ~ {:email}', { email }),
+          fields: 'id,email,name,active',
+          requestKey: null
+        });
+        account = matches.find(record => String(record.email || '').toLowerCase() === email && record.active !== false) || null;
+        if (account) {
+          accountCollection = candidate;
+          break;
+        }
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+      }
+    }
+
+    if (account) {
+      const tokenCollection = adminPB.collection('password_reset_tokens');
+      const token = randomBytes(32).toString('base64url');
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString();
+      const resetUrl = new URL('/reset-password', `${getPasswordResetBaseUrl(req)}/`);
+      resetUrl.searchParams.set('token', token);
+      const record = await tokenCollection.create({
+        token_hash: tokenHash,
+        account_collection: accountCollection,
+        account_id: account.id,
+        expires_at: expiresAt
+      }, { requestKey: null });
+
+      let emailSent = false;
+      try {
+        const emailResponse = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            service_id: emailJs.serviceId,
+            template_id: emailJs.templateId,
+            user_id: emailJs.publicKey,
+            accessToken: emailJs.privateKey,
+            template_params: {
+              to_email: account.email,
+              user_name: account.name || 'Reader',
+              reset_url: resetUrl.toString(),
+              expires_in_minutes: PASSWORD_RESET_TTL_MS / 60000
+            }
+          }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!emailResponse.ok) {
+          const responseText = await emailResponse.text();
+          const providerMessage = [emailJs.publicKey, emailJs.privateKey, account.email, token, resetUrl.toString()]
+            .filter(Boolean)
+            .reduce((message, secret) => message.replaceAll(secret, '[redacted]'), responseText)
+            .replace(/[^\S\r\n]+/g, ' ')
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+            .slice(0, 240);
+          console.error(
+            `EmailJS password reset delivery failed (${emailResponse.status}):`,
+            providerMessage || 'No provider message returned.'
+          );
+        } else {
+          emailSent = true;
+        }
+      } catch (error) {
+        if (error?.name === 'TimeoutError') {
+          console.error('EmailJS password reset delivery timed out after 10 seconds.');
+        } else {
+          console.error(
+            'EmailJS password reset delivery failed:',
+            error?.cause?.code || error?.code || error?.name || 'unknown'
+          );
+        }
+      }
+
+      if (!emailSent) {
+        try {
+          await tokenCollection.delete(record.id, { requestKey: null });
+        } catch (cleanupError) {
+          console.error('Could not remove an unsent password reset token:', cleanupError?.status || 'unknown');
+        }
+      } else {
+        try {
+          const previousTokens = await tokenCollection.getFullList({
+            filter: adminPB.filter(
+              'account_collection = {:collection} && account_id = {:id} && created < {:created}',
+              { collection: accountCollection, id: account.id, created: record.created }
+            ),
+            requestKey: null
+          });
+          await Promise.all(previousTokens.map(previous => tokenCollection.delete(previous.id, { requestKey: null })));
+        } catch (cleanupError) {
+          console.error('Could not invalidate older password reset tokens:', cleanupError?.status || cleanupError?.name || 'unknown');
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Password reset request could not be completed:', error?.status || error?.name || 'unknown');
+  }
+
+  return res.status(202).json({
+    ok: true,
+    message: 'If an account exists with that email, password reset instructions will be sent.'
+  });
+});
+
+app.post('/api/auth/password-reset/confirm', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }), async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const password = String(req.body?.password || '');
+  const passwordConfirm = String(req.body?.passwordConfirm || '');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+  }
+  if (Buffer.byteLength(password, 'utf8') < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+    return res.status(400).json({ error: 'Password must be between 8 and 72 bytes.' });
+  }
+  if (password !== passwordConfirm) {
+    return res.status(400).json({ error: 'Passwords do not match.' });
+  }
+
+  try {
+    const adminPB = await getSuperuserClient();
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const tokenCollection = adminPB.collection('password_reset_tokens');
+    let resetRecord;
+    try {
+      resetRecord = await tokenCollection.getFirstListItem(
+        adminPB.filter('token_hash = {:tokenHash}', { tokenHash }),
+        { requestKey: null }
+      );
+    } catch (error) {
+      if (error?.status === 404) {
+        return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+      }
+      throw error;
+    }
+
+    if (Date.parse(resetRecord.expires_at) <= Date.now()) {
+      await tokenCollection.delete(resetRecord.id, { requestKey: null });
+      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+    }
+    if (!['users', 'admins'].includes(resetRecord.account_collection)) {
+      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+    }
+
+    const accountCollection = adminPB.collection(resetRecord.account_collection);
+    const account = await accountCollection.getOne(resetRecord.account_id, { requestKey: null });
+    if (account.active === false) {
+      await tokenCollection.delete(resetRecord.id, { requestKey: null });
+      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+    }
+
+    await tokenCollection.delete(resetRecord.id, { requestKey: null });
+    await accountCollection.update(resetRecord.account_id, {
+      password,
+      passwordConfirm
+    }, { requestKey: null });
+    return res.json({ ok: true });
+  } catch (error) {
+    if (error?.status === 404) {
+      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
+    }
+    console.error('Password reset confirmation failed:', error?.status || error?.name || 'unknown');
+    return res.status(500).json({ error: 'The password could not be reset. Please request a new link.' });
+  }
+});
+
+app.get('/api/auth/session', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const account = await getAuthenticatedAccount(req);
+    if (!account) {
+      return res.status(401).json({ isAuthenticated: false });
+    }
+    return res.json({
+      isAuthenticated: true,
+      user: {
+        id: account.id,
+        email: account.email,
+        name: account.name,
+        role: account.role,
+        collection: account.collectionName
+      }
+    });
+  } catch (error) {
+    console.error('Reader session lookup failed:', error.message || error);
+    return res.status(500).json({ error: 'Could not verify the account session.' });
+  }
+});
+
 app.post('/api/auth/logout', (req, res) => {
-  delete req.session.userId;
-  delete req.session.userCollection;
-  delete req.session.userRole;
-  res.json({ ok: true });
+  req.session.destroy(error => {
+    if (error) {
+      console.error('Reader logout failed:', error.message || error);
+      return res.status(500).json({ error: 'Could not sign out.' });
+    }
+    res.clearCookie('connect.sid', { path: '/' });
+    return res.json({ ok: true });
+  });
+});
+
+registerEngagementRoutes(app, {
+  getAuthenticatedAccount,
+  getSuperuserClient,
+  normalizePublicComic,
+  requireAuthenticatedAccount,
+  sessionSecret: SESSION_SECRET
 });
 
 // Proxy public PocketBase file URLs through the existing public origin.
@@ -602,26 +1035,12 @@ app.delete('/api/admin/comics/:comicId/chapters/:chapterId', requireAdmin, async
 
 // --- PROTECT ADMIN PAGES ---
 async function requireAdmin(req, res, next) {
-  if (!req.session?.isAdmin || !req.session.adminId || !req.session.adminCollection) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
   try {
-    const adminPB = await getSuperuserClient();
-    const record = await adminPB.collection(req.session.adminCollection).getOne(
-      req.session.adminId,
-      { requestKey: null }
-    );
-    const role = record.role || 'admin';
-    const active = record.active !== false;
-
-    if (role !== 'admin' || !active) {
-      req.session.isAdmin = false;
-      return res.status(403).json({ error: 'Forbidden' });
-    }
-
+    const account = await getAuthenticatedAccount(req);
+    if (!account) return res.status(401).json({ error: 'Unauthorized' });
+    if (account.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
     req.session.role = 'admin';
-    next();
+    return next();
   } catch (error) {
     if (error?.status === 404) {
       return res.status(401).json({ error: 'Unauthorized' });
@@ -631,21 +1050,10 @@ async function requireAdmin(req, res, next) {
   }
 }
 
-function normalizeUserRole(record, collectionName) {
-  if (collectionName === 'admins') {
-    return record.role === 'admin' ? 'admin' : 'user';
-  }
-  return record.role === 'admin' ? 'admin' : 'user';
-}
-
-function normalizeAccountStatus(record) {
-  return record.active !== false;
-}
-
 async function getActiveAdministratorCount(adminPB) {
   const [adminRecords, userRecords] = await Promise.all([
-    adminPB.collection('admins').getFullList({ sort: 'created', requestKey: null }).catch(() => []),
-    adminPB.collection('users').getFullList({ sort: 'created', requestKey: null }).catch(() => [])
+    adminPB.collection('admins').getFullList({ sort: 'created', requestKey: null }),
+    adminPB.collection('users').getFullList({ sort: 'created', requestKey: null })
   ]);
 
   const countAdmins = adminRecords.filter(record =>
@@ -677,17 +1085,16 @@ async function findAccountForUserManagement(adminPB, id) {
 }
 
 // --- ADMIN LOGIN ---
-app.post('/api/admin/login', async (req, res) => {
+app.post('/api/admin/login', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }), async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  let authData = null;
+  let adminCollection = null;
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
-    }
-
-    let authData = null;
-    let adminCollection = null;
-    let loginError = null;
-
     for (const collectionName of ['admins', 'users']) {
       const loginClient = createPocketBaseClient();
       loginClient.autoCancellation(false);
@@ -697,37 +1104,33 @@ app.post('/api/admin/login', async (req, res) => {
           password,
           { requestKey: null }
         );
-        const role = normalizeUserRole(candidate.record, collectionName);
-        const active = normalizeAccountStatus(candidate.record);
-        if (role === 'admin' && active) {
-          authData = candidate;
+        const authoritativeRecord = await (await getSuperuserClient())
+          .collection(collectionName)
+          .getOne(candidate.record.id, { requestKey: null });
+        if (normalizeUserRole(authoritativeRecord, collectionName) === 'admin') {
+          authData = { ...candidate, record: authoritativeRecord };
           adminCollection = collectionName;
           break;
         }
       } catch (error) {
-        loginError = error;
+        if (error?.status !== 400) {
+          console.error(`Admin login lookup failed for ${collectionName}:`, error?.status || 'unknown');
+        }
       }
     }
 
     if (!authData || !adminCollection) {
-      if (loginError?.status === 400) {
-        return res.status(401).json({ error: 'Invalid credentials' });
-      }
       return res.status(401).json({ error: 'Invalid credentials or insufficient permissions' });
     }
 
-    if (authData.record.active === false) {
+    if (!normalizeAccountStatus(authData.record)) {
       return res.status(403).json({ error: 'Account disabled' });
     }
 
-    // Store in session
-    req.session.isAdmin = true;
-    req.session.adminId = authData.record.id;
-    req.session.adminCollection = adminCollection;
-    req.session.role = 'admin';
+    await establishAuthenticatedSession(req, authData.record, adminCollection);
 
-    res.json({ 
-      success: true, 
+    res.json({
+      success: true,
       admin: {
         id: authData.record.id,
         email: authData.record.email,
@@ -735,16 +1138,20 @@ app.post('/api/admin/login', async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('Login error:', err);
-    res.status(401).json({ error: 'Invalid credentials' });
+    console.error('Admin sign-in failed:', err.message || err);
+    res.status(500).json({ error: 'Administrator sign-in could not be completed.' });
   }
 });
 
 // --- ADMIN LOGOUT ---
 app.post('/api/admin/logout', (req, res) => {
   req.session.destroy(err => {
-    if (err) return res.status(500).json({ error: 'Logout failed' });
-    res.json({ success: true });
+    if (err) {
+      console.error('Administrator logout failed:', err.message || err);
+      return res.status(500).json({ error: 'Logout failed' });
+    }
+    res.clearCookie('connect.sid', { path: '/' });
+    return res.json({ success: true });
   });
 });
 
@@ -768,8 +1175,8 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
     const perPage = Math.min(100, Math.max(1, Number(req.query.perPage) || 20));
 
     const [users, admins] = await Promise.all([
-      adminPB.collection('users').getFullList({ sort: '-created', requestKey: null }).catch(() => []),
-      adminPB.collection('admins').getFullList({ sort: '-created', requestKey: null }).catch(() => [])
+      adminPB.collection('users').getFullList({ sort: '-created', requestKey: null }),
+      adminPB.collection('admins').getFullList({ sort: '-created', requestKey: null })
     ]);
 
     const accounts = [
@@ -818,65 +1225,84 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
+let roleMutationQueue = Promise.resolve();
+
+async function withRoleMutationLock(action) {
+  const previous = roleMutationQueue;
+  let release;
+  roleMutationQueue = new Promise(resolve => {
+    release = resolve;
+  });
+  await previous;
   try {
-    const targetId = req.params.id;
-    const newRole = req.body?.role;
-    if (!['admin', 'user'].includes(newRole)) {
-      return res.status(400).json({ error: 'Role must be admin or user' });
-    }
-
-    if (req.session.adminId === targetId) {
-      return res.status(403).json({ error: 'You cannot change your own role' });
-    }
-
-    const adminPB = await getSuperuserClient();
-    const account = await findAccountForUserManagement(adminPB, targetId);
-    if (!account) {
-      return res.status(404).json({ error: 'User account not found' });
-    }
-
-    const previousRole = normalizeUserRole(account.record, account.collectionName);
-    if (previousRole === newRole) {
-      return res.json({ ok: true, unchanged: true, id: targetId, role: newRole });
-    }
-
-    if (newRole === 'user') {
-      const activeAdminCount = await getActiveAdministratorCount(adminPB);
-      if (
-        previousRole === 'admin' &&
-        normalizeAccountStatus(account.record) &&
-        activeAdminCount <= 1
-      ) {
-        return res.status(409).json({ error: 'The last active administrator cannot be demoted' });
-      }
-    }
-
-    const update = account.collectionName === 'users'
-      ? { role: newRole }
-      : { role: newRole };
-    await adminPB.collection(account.collectionName).update(targetId, update, { requestKey: null });
-
-    try {
-      await adminPB.collection('role_audit').create({
-        acting_id: req.session.adminId,
-        affected_id: targetId,
-        previous_role: previousRole,
-        new_role: newRole
-      }, { requestKey: null });
-    } catch (auditError) {
-      console.error('Role changed but audit record failed:', auditError.message || auditError);
-      return res.status(500).json({
-        error: 'Role changed, but the role-change audit record could not be saved',
-        roleChanged: true
-      });
-    }
-
-    res.json({ ok: true, id: targetId, role: newRole });
-  } catch (error) {
-    console.error('Role change failed:', error.message || error);
-    res.status(error?.status === 404 ? 404 : 500).json({ error: 'Failed to change role' });
+    return await action();
+  } finally {
+    release();
   }
+}
+
+app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
+  return withRoleMutationLock(async () => {
+    try {
+      const targetId = req.params.id;
+      const newRole = req.body?.role;
+      if (!['admin', 'user'].includes(newRole)) {
+        return res.status(400).json({ error: 'Role must be admin or user' });
+      }
+
+      if (req.session.adminId === targetId) {
+        return res.status(403).json({ error: 'You cannot change your own role' });
+      }
+
+      const adminPB = await getSuperuserClient();
+      const account = await findAccountForUserManagement(adminPB, targetId);
+      if (!account) {
+        return res.status(404).json({ error: 'User account not found' });
+      }
+
+      const previousRole = normalizeUserRole(account.record, account.collectionName);
+      if (previousRole === newRole) {
+        return res.json({ ok: true, unchanged: true, id: targetId, role: newRole });
+      }
+
+      if (newRole === 'user') {
+        const activeAdminCount = await getActiveAdministratorCount(adminPB);
+        if (
+          previousRole === 'admin' &&
+          normalizeAccountStatus(account.record) &&
+          activeAdminCount <= 1
+        ) {
+          return res.status(409).json({ error: 'The last active administrator cannot be demoted' });
+        }
+      }
+
+      await adminPB.collection(account.collectionName).update(
+        targetId,
+        { role: newRole },
+        { requestKey: null }
+      );
+
+      try {
+        await adminPB.collection('role_audit').create({
+          acting_id: req.session.adminId,
+          affected_id: targetId,
+          previous_role: previousRole,
+          new_role: newRole
+        }, { requestKey: null });
+      } catch (auditError) {
+        console.error('Role changed but audit record failed:', auditError.message || auditError);
+        return res.status(500).json({
+          error: 'Role changed, but the role-change audit record could not be saved',
+          roleChanged: true
+        });
+      }
+
+      return res.json({ ok: true, id: targetId, role: newRole });
+    } catch (error) {
+      console.error('Role change failed:', error.message || error);
+      return res.status(error?.status === 404 ? 404 : 500).json({ error: 'Failed to change role' });
+    }
+  });
 });
 
 // --- ADMIN PAGE ROUTE ---
@@ -887,6 +1313,24 @@ app.get('/admin', requireAdmin, (req, res) => {
 // --- ADMIN LOGIN PAGE ROUTE ---
 app.get('/admin-login', (req, res) => {
   res.sendFile(path.join(__dirname, '../admin', 'admin-login.html'));
+});
+
+app.get(['/library', '/library.html'], requireAuthenticatedPage, (req, res) => {
+  res.sendFile(path.join(__dirname, '../public', 'library.html'));
+});
+
+app.get(['/favorites', '/favorites.html'], requireAuthenticatedPage, (req, res) => {
+  res.sendFile(path.join(__dirname, '../public', 'favorites.html'));
+});
+
+app.get(['/account', '/account.html'], requireAuthenticatedPage, (req, res) => {
+  res.sendFile(path.join(__dirname, '../public', 'account.html'));
+});
+
+app.get('/login-signup', (req, res) => {
+  const destination = req.query.mode === 'signup' ? '/signup' : '/login';
+  const next = typeof req.query.next === 'string' ? req.query.next : '';
+  res.redirect(next ? `${destination}?next=${encodeURIComponent(next)}` : destination);
 });
 
 // ===================== PUBLIC SEO RESOURCES =====================

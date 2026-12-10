@@ -11,6 +11,5 @@
   },
   { "label": "About", "icon": "🔮", "link": "/about" },
   { "label": "Contact", "icon": "📫", "link": "/contact" },
-  { "label": "Recommend", "icon": "✨", "link": "/recommend" },
-  {"label": "Login/Signup", "icon":"🔐", "link": "/login-signup"}
+  { "label": "Recommend", "icon": "✨", "link": "/recommend" }
 ]

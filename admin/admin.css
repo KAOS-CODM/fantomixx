@@ -260,6 +260,7 @@ h3 {
 }
 
 .field input,
+.field select,
 .field textarea,
 .admin-import input,
 .admin-login-page input {
@@ -278,6 +279,7 @@ h3 {
 }
 
 .field input::placeholder,
+.field select:disabled,
 .field textarea::placeholder,
 .admin-login-page input::placeholder {
   color: #8d838f;

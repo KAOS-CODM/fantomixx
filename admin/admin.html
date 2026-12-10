@@ -187,8 +187,10 @@
 
         <div class="admin-form-grid">
           <div class="field">
-            <label for="u_comic_id">Comic ID</label>
-            <input id="u_comic_id" type="text" placeholder="Existing comic ID">
+            <label for="u_comic_id">Comic</label>
+            <select id="u_comic_id" required disabled aria-describedby="uploadMsg">
+              <option value="">Loading comics...</option>
+            </select>
           </div>
           <div class="field">
             <label for="cbzFiles">CBZ files</label>

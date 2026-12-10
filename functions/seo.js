@@ -292,10 +292,17 @@ export async function injectPublicSeo(req, res, htmlPath, next) {
     '/contact': ['Contact Fantomixx', 'Contact Fantomixx for questions, chapter issues or feedback.', 'WebPage'],
     '/recommend': ['Recommend a Comic — Fantomixx', 'Recommend a comic or creator for the Fantomixx library.', 'WebPage'],
     '/login-signup': ['Reader Accounts — Fantomixx', 'Reader account information for Fantomixx.', 'WebPage'],
+    '/login': ['Log in — Fantomixx', 'Log in to manage your Fantomixx reading list and favorites.', 'WebPage'],
+    '/signup': ['Sign up — Fantomixx', 'Create a Fantomixx reader account to save comics and join discussions.', 'WebPage'],
+    '/forgot-password': ['Reset your password — Fantomixx', 'Request password reset instructions for your Fantomixx account.', 'WebPage'],
+    '/reset-password': ['Choose a new password — Fantomixx', 'Set a new password for your Fantomixx account.', 'WebPage'],
   };
 
   const staticEntry = staticSeo[req.path];
   if (staticEntry) [title, description] = staticEntry;
+  if (['/login', '/signup', '/forgot-password', '/reset-password'].includes(req.path)) {
+    robots = 'noindex,nofollow';
+  }
 
   if (req.path === '/chapter') {
     const id = req.query.id;

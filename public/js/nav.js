@@ -30,9 +30,35 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   try {
-    const response = await fetch(`${API_BASE_URL}/nav`);
-    if (!response.ok) throw new Error(`Navigation request failed (${response.status})`);
-    const items = await response.json();
+    const [navigationResponse, sessionResponse] = await Promise.all([
+      fetch("/api/nav", { credentials: "same-origin" }),
+      fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
+    ]);
+    if (!navigationResponse.ok) {
+      throw new Error(`Navigation request failed (${navigationResponse.status})`);
+    }
+
+    const items = await navigationResponse.json();
+    let account = null;
+    if (sessionResponse.ok) {
+      const session = await sessionResponse.json();
+      account = session.isAuthenticated ? session.user : null;
+    } else if (sessionResponse.status !== 401) {
+      throw new Error(`Account session request failed (${sessionResponse.status})`);
+    }
+
+    items.push(...(account
+      ? [
+          { label: "My Library", link: "/library" },
+          { label: "Favorites", link: "/favorites" },
+          { label: "Account", link: "/account" },
+          ...(account.role === "admin" ? [{ label: "Admin", link: "/admin" }] : [])
+        ]
+      : [
+          { label: "Log in", link: "/login" },
+          { label: "Sign up", link: "/signup" }
+        ]));
+
     const list = document.createElement("ul");
     list.className = "nav-links";
 

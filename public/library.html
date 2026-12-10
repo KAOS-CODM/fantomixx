@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>My library — Fantomixx</title>
+    <link rel="icon" href="/images/logo.webp">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/comic.css">
+    <link rel="stylesheet" href="/css/account.css">
+  </head>
+  <body data-account-list="library">
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home"><img src="/images/logo.webp" alt=""><span>Fantomixx</span></a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+    <main class="page-wrapper">
+      <section class="account-section-heading">
+        <div>
+          <p class="eyebrow">Your reading shelf</p>
+          <h1>My library</h1>
+          <p>Comics you’ve saved to read next.</p>
+        </div>
+        <nav class="account-navigation" aria-label="Your account">
+          <a class="button button--quiet" href="/library" aria-current="page">My library</a>
+          <a class="button button--quiet" href="/favorites">Favorites</a>
+          <a class="button button--quiet" href="/account">Account settings</a>
+        </nav>
+      </section>
+      <section id="account-comics" class="comic-grid" aria-live="polite">
+        <p class="loading-state" role="status">Loading your library…</p>
+      </section>
+    </main>
+    <div id="dynamic-footer"></div>
+    <script src="/js/config.js"></script>
+    <script src="/js/ui.js"></script>
+    <script src="/js/account.js"></script>
+    <script src="/js/search-bar.js"></script>
+    <script src="/js/nav.js"></script>
+    <script src="/js/footer.js"></script>
+  </body>
+</html>

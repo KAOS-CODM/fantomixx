@@ -93,7 +93,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     browseLink.className = "button button--quiet";
     browseLink.href = "/comic";
     browseLink.textContent = "Explore more comics";
-    actions.append(readLink, browseLink);
+    actions.append(readLink, browseLink, window.FantomixxUI.makeEngagementControls(comic));
     copy.append(back, eyebrow, title, synopsis, metadata, actions);
     hero.append(cover, copy);
     details.append(hero);
@@ -155,6 +155,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     chapterSection.append(heading, list);
     details.append(chapterSection);
+    document.dispatchEvent(new CustomEvent("fantomixx:comic-ready", { detail: { comic } }));
   } catch (error) {
     console.error("Could not load comic details:", error);
     window.FantomixxUI.showState(details, "Comic details could not be loaded. Please try again later.", "error");

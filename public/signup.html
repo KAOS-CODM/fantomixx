@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Sign up — Fantomixx</title>
+    <link rel="icon" href="/images/logo.webp">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/account.css">
+  </head>
+  <body data-auth-page="signup">
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home"><img src="/images/logo.webp" alt=""><span>Fantomixx</span></a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+
+    <main class="page-wrapper auth-page">
+      <section class="auth-layout">
+        <div class="auth-intro">
+          <p class="eyebrow">Make this library yours</p>
+          <h1>Keep the stories you love.</h1>
+          <p>Build a reading list, collect favorites and join the conversation around each series.</p>
+        </div>
+        <section class="auth-panel" aria-labelledby="auth-title">
+          <p class="eyebrow">Reader account</p>
+          <h2 id="auth-title">Create your account</h2>
+          <form id="signup-form" class="auth-form">
+            <div class="field">
+              <label for="signup-name">Display name</label>
+              <input id="signup-name" name="name" type="text" autocomplete="name" required minlength="1" maxlength="60">
+            </div>
+            <div class="field">
+              <label for="signup-email">Email address</label>
+              <input id="signup-email" name="email" type="email" autocomplete="email" required maxlength="254">
+            </div>
+            <div class="field">
+              <label for="signup-password">Password</label>
+              <div class="password-control">
+                <input id="signup-password" name="password" type="password" autocomplete="new-password" required minlength="8">
+                <button class="password-toggle" type="button" data-password-toggle="signup-password" aria-controls="signup-password" aria-label="Show password">Show</button>
+              </div>
+              <small>Use at least 8 characters. Passwords are never shared in your profile.</small>
+            </div>
+            <div class="field">
+              <label for="signup-confirm">Confirm password</label>
+              <div class="password-control">
+                <input id="signup-confirm" name="passwordConfirm" type="password" autocomplete="new-password" required minlength="8">
+                <button class="password-toggle" type="button" data-password-toggle="signup-confirm" aria-controls="signup-confirm" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <button class="button auth-submit" type="submit">Create account</button>
+            <p class="form-message" id="auth-message" role="alert" aria-live="polite"></p>
+          </form>
+          <div class="auth-links">
+            <p>Already have an account? <a href="/login">Log in</a></p>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="/js/config.js"></script>
+    <script src="/js/search-bar.js"></script>
+    <script src="/js/nav.js"></script>
+    <script src="/js/footer.js"></script>
+    <script src="/js/auth.js"></script>
+  </body>
+</html>

@@ -89,6 +89,54 @@ async function loadComics() {
   }
 }
 
+async function loadComicOptions() {
+  const select = $("u_comic_id");
+  const preferredId = select.value || $("c_id").value.trim();
+  const pageSize = 50;
+
+  select.disabled = true;
+  select.replaceChildren(new Option("Loading comics...", ""));
+  $("uploadMsg").textContent = "";
+  $("uploadChBtn").disabled = true;
+
+  try {
+    const comics = [];
+    for (let from = 0; ; from += pageSize) {
+      const params = new URLSearchParams({
+        from: String(from),
+        to: String(from + pageSize - 1),
+      });
+      const page = await api(`/api/admin/comics?${params.toString()}`);
+      comics.push(...page);
+      if (page.length < pageSize) break;
+    }
+
+    select.replaceChildren(new Option(
+      comics.length ? "Choose a comic..." : "No comics available",
+      ""
+    ));
+
+    comics.forEach(comic => {
+      const title = comic.title?.trim() || "Untitled comic";
+      select.add(new Option(`${comic.id} — ${title}`, comic.id));
+    });
+
+    select.disabled = comics.length === 0;
+    if (comics.some(comic => comic.id === preferredId)) {
+      select.value = preferredId;
+    }
+    $("uploadChBtn").disabled = !select.value;
+
+    if (!comics.length) {
+      $("uploadMsg").textContent = "Create a comic before uploading chapters.";
+    }
+  } catch (err) {
+    console.error("Failed to load comics for chapter upload:", err);
+    select.replaceChildren(new Option("Could not load comics", ""));
+    $("uploadMsg").textContent = "Could not load comics. Refresh the comic list and try again.";
+  }
+}
+
 let usersPage = 1;
 let usersQuery = "";
 
@@ -230,6 +278,7 @@ async function handleSaveComic() {
     }
 
     loadComics();
+    loadComicOptions();
   } catch (err) {
     console.error(err);
     $("comicMsg").textContent = "Save failed";
@@ -248,6 +297,7 @@ async function deleteComic(id) {
     });
 
     loadComics();
+    loadComicOptions();
   } catch (err) {
     alert("Delete failed");
     console.error(err);
@@ -355,13 +405,13 @@ async function showChaptersPopup(id) {
 }
 
 async function handleUploadChapters() {
-  const comicId = $("u_comic_id").value.trim();
+  const comicId = $("u_comic_id").value;
   const files = $("cbzFiles").files;
   const meta = $("chaptersMeta").value.trim();
   const resultEl = $("uploadResults");
 
   if (!comicId) {
-    $("uploadMsg").textContent = "Comic ID is required.";
+    $("uploadMsg").textContent = "Select a comic first.";
     return;
   }
 
@@ -452,6 +502,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   await checkAuth();
 
   loadComics();
+  loadComicOptions();
   loadUsers();
 
   $("uploadXmlBtn").addEventListener("click", async () => {
@@ -515,7 +566,13 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
 
   $("saveComic").addEventListener("click", handleSaveComic);
-  $("refreshList").addEventListener("click", loadComics);
+  $("refreshList").addEventListener("click", () => {
+    loadComics();
+    loadComicOptions();
+  });
+  $("u_comic_id").addEventListener("change", () => {
+    $("uploadChBtn").disabled = !$("u_comic_id").value;
+  });
   $("uploadChBtn").addEventListener("click", handleUploadChapters);
   $("uploadCoverBtn").addEventListener("click", handleUploadCover);
   $("refreshUsers").addEventListener("click", loadUsers);

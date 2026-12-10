@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Log in — Fantomixx</title>
+    <link rel="icon" href="/images/logo.webp">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/account.css">
+  </head>
+  <body data-auth-page="login">
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home"><img src="/images/logo.webp" alt=""><span>Fantomixx</span></a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+
+    <main class="page-wrapper auth-page">
+      <section class="auth-layout">
+        <div class="auth-intro">
+          <p class="eyebrow">Your shelf, wherever you go</p>
+          <h1>Welcome back to the stories.</h1>
+          <p>Sign in to keep your reading list and favorites close across devices.</p>
+        </div>
+        <section class="auth-panel" aria-labelledby="auth-title">
+          <p class="eyebrow">Reader account</p>
+          <h2 id="auth-title">Log in</h2>
+          <form id="login-form" class="auth-form">
+            <div class="field">
+              <label for="login-email">Email address</label>
+              <input id="login-email" name="email" type="email" autocomplete="email" required maxlength="254">
+            </div>
+            <div class="field">
+              <label for="login-password">Password</label>
+              <div class="password-control">
+                <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+                <button class="password-toggle" type="button" data-password-toggle="login-password" aria-controls="login-password" aria-label="Show password">Show</button>
+              </div>
+            </div>
+            <label class="remember-control" for="remember-me">
+              <input id="remember-me" name="rememberMe" type="checkbox">
+              <span>Remember me on this device</span>
+            </label>
+            <button class="button auth-submit" type="submit">Log in</button>
+            <p class="form-message" id="auth-message" role="alert" aria-live="polite"></p>
+          </form>
+          <div class="auth-links">
+            <a href="/forgot-password">Forgot your password?</a>
+            <p>New to Fantomixx? <a href="/signup">Create an account</a></p>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <div id="dynamic-footer"></div>
+    <script src="/js/config.js"></script>
+    <script src="/js/search-bar.js"></script>
+    <script src="/js/nav.js"></script>
+    <script src="/js/footer.js"></script>
+    <script src="/js/auth.js"></script>
+  </body>
+</html>

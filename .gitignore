@@ -15,6 +15,7 @@ functions/und
 *.md
 
 !README.md
+!docs/account-engagement-schema.md
 extraction
 
 # OS and editor temp files

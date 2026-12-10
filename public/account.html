@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Account settings — Fantomixx</title>
+    <link rel="icon" href="/images/logo.webp">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/account.css">
+  </head>
+  <body data-account-page="profile">
+    <header class="site-header">
+      <a class="brand" href="/index" aria-label="Fantomixx home"><img src="/images/logo.webp" alt=""><span>Fantomixx</span></a>
+      <button class="nav-toggle" id="site-nav-toggle" type="button" aria-controls="dynamic-nav" aria-expanded="false">Menu</button>
+      <nav class="site-nav" id="dynamic-nav" aria-label="Main"></nav>
+      <search-bar></search-bar>
+    </header>
+    <main class="page-wrapper">
+      <section class="account-section-heading">
+        <div>
+          <p class="eyebrow">Your Fantomixx account</p>
+          <h1>Account settings</h1>
+          <p>Manage your profile and saved comics.</p>
+        </div>
+        <nav class="account-navigation" aria-label="Your account">
+          <a class="button button--quiet" href="/library">My library</a>
+          <a class="button button--quiet" href="/favorites">Favorites</a>
+          <a class="button button--quiet" href="/account" aria-current="page">Account settings</a>
+        </nav>
+      </section>
+      <div class="account-settings-grid">
+        <section class="account-panel account-panel--profile" aria-labelledby="profile-title">
+          <div class="account-panel__heading">
+            <div>
+              <h2 id="profile-title">Profile information</h2>
+              <p>Your account details and the name other readers see.</p>
+            </div>
+            <span class="account-role" id="account-role">Loading…</span>
+          </div>
+          <dl class="account-facts">
+            <div><dt>Email address</dt><dd id="account-email">Loading…</dd></div>
+            <div><dt>Member since</dt><dd id="account-created">Loading…</dd></div>
+          </dl>
+          <form id="account-profile-form" class="account-profile">
+            <div class="field">
+              <label for="account-name">Display name</label>
+              <input id="account-name" name="name" type="text" autocomplete="name" required maxlength="60">
+              <small>This name appears beside your comments and replies.</small>
+            </div>
+            <div class="account-profile__footer">
+              <button class="button" type="submit">Save profile</button>
+              <p class="form-message" id="account-message" role="status" aria-live="polite"></p>
+            </div>
+          </form>
+          <p id="account-admin-note" class="account-admin-note" hidden>Administrator profile details are managed in the content workspace.</p>
+        </section>
+
+        <aside class="account-panel account-panel--security" aria-labelledby="security-title">
+          <div>
+            <p class="account-panel__kicker">Sign-in &amp; security</p>
+            <h2 id="security-title">Keep your account secure</h2>
+            <p class="account-panel__description">Reset your password using a one-time link sent to your account email.</p>
+          </div>
+          <a class="button account-reset-link" href="/forgot-password">Reset password</a>
+          <div class="account-security-divider"></div>
+          <div class="account-signout">
+            <div>
+              <h3>Finished reading?</h3>
+              <p>Sign out of this device.</p>
+            </div>
+            <button class="button button--quiet" id="account-logout" type="button">Log out</button>
+          </div>
+        </aside>
+      </div>
+    </main>
+    <div id="dynamic-footer"></div>
+    <script src="/js/config.js"></script>
+    <script src="/js/account.js"></script>
+    <script src="/js/search-bar.js"></script>
+    <script src="/js/nav.js"></script>
+    <script src="/js/footer.js"></script>
+  </body>
+</html>
