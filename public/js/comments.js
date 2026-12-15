@@ -9,10 +9,11 @@ document.addEventListener("DOMContentLoaded", () => {
     section.id = "commentary";
     section.setAttribute("aria-labelledby", "commentary-title");
     main.append(section);
-    const replyRevealCounts = new Map();
+    const threadRevealCounts = new Map();
     const iconPaths = {
       like: "M7 10v12H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h3Zm0 0 4-7a3 3 0 0 1 2 3v4h5.8a2 2 0 0 1 1.9 2.6l-2.3 8a2 2 0 0 1-1.9 1.4H7",
       reply: "m10 8-4 4 4 4M6 12h8a4 4 0 0 1 4 4v2",
+      viewReplies: "M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-4-.99L3 21l1.99-5.5A8.5 8.5 0 1 1 21 11.5ZM8 10h8M8 14h5",
       edit: "m12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z",
       delete: "M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"
     };
@@ -187,7 +188,20 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     };
 
-    function renderComment(comment, authenticated) {
+    const getThreadReplies = comment => {
+      const replies = [];
+      const pending = [...comment.replies];
+      while (pending.length) {
+        const reply = pending.pop();
+        replies.push(reply);
+        pending.push(...reply.replies);
+      }
+      return replies.sort(
+        (a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0)
+      );
+    };
+
+    function renderComment(comment, authenticated, isThreadReply = false) {
       const item = document.createElement("li");
       item.className = "comment-item";
 
@@ -206,7 +220,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       let replyContext = null;
       if (comment.parent) {
-        replyContext = document.createElement("p");
+        replyContext = document.createElement("div");
         replyContext.className = "comment-item__reply-context";
         const label = document.createElement("span");
         label.textContent = "Replying to ";
@@ -214,6 +228,15 @@ document.addEventListener("DOMContentLoaded", () => {
         parentAuthor.className = "comment-item__reply-author";
         parentAuthor.textContent = comment.parent.author?.name || "Reader";
         replyContext.append(label, parentAuthor);
+        const parentExcerpt = String(comment.parent.content || "").replace(/\s+/g, " ").trim();
+        if (parentExcerpt) {
+          const preview = document.createElement("blockquote");
+          preview.className = "comment-item__reply-preview";
+          preview.textContent = parentExcerpt.length > 180
+            ? `${parentExcerpt.slice(0, 177)}…`
+            : parentExcerpt;
+          replyContext.append(preview);
+        }
       }
 
       const content = document.createElement("p");
@@ -353,7 +376,12 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
 
-      if (comment.isOwner) {
+      const manageUntil = comment.manageUntil ? Date.parse(comment.manageUntil) : null;
+      const canManageNow = comment.isOwner
+        && comment.canEdit
+        && comment.canDelete
+        && (manageUntil === null || (Number.isFinite(manageUntil) && Date.now() < manageUntil));
+      if (canManageNow) {
         const edit = document.createElement("button");
         edit.className = "comment-item__icon-button";
         edit.type = "button";
@@ -425,68 +453,128 @@ document.addEventListener("DOMContentLoaded", () => {
             remove.disabled = false;
           }
         });
-        item.append(header, ...(replyContext ? [replyContext] : []), content, actions, replyArea, editForm, error);
+        const editWindowNotice = document.createElement("p");
+        editWindowNotice.className = "comment-item__notice";
+        editWindowNotice.textContent = "Comments can only be edited or deleted within 5 minutes of posting.";
+        editWindowNotice.hidden = true;
+        item.append(
+          header,
+          ...(replyContext ? [replyContext] : []),
+          content,
+          editWindowNotice,
+          actions,
+          replyArea,
+          editForm,
+          error
+        );
+        if (Number.isFinite(manageUntil)) {
+          window.setTimeout(() => {
+            edit.hidden = true;
+            remove.hidden = true;
+            editForm.hidden = true;
+            editWindowNotice.hidden = false;
+          }, Math.max(0, manageUntil - Date.now()));
+        }
       } else {
-        item.append(header, ...(replyContext ? [replyContext] : []), content, actions, replyArea, error);
+        const editWindowNotice = comment.isOwner
+          ? document.createElement("p")
+          : null;
+        if (editWindowNotice) {
+          editWindowNotice.className = "comment-item__notice";
+          editWindowNotice.textContent = "Comments can only be edited or deleted within 5 minutes of posting.";
+        }
+        item.append(
+          header,
+          ...(replyContext ? [replyContext] : []),
+          content,
+          ...(editWindowNotice ? [editWindowNotice] : []),
+          actions,
+          replyArea,
+          error
+        );
       }
 
-      if (comment.replies.length) {
+      if (comment.replies.length && !isThreadReply) {
+        const threadReplies = getThreadReplies(comment);
+        const totalReplies = threadReplies.length;
         const replies = document.createElement("ol");
         replies.className = "comment-list comment-list--replies";
         replies.setAttribute("aria-label", `Replies to ${comment.author?.name || "Reader"}`);
-        comment.replies.sort((a, b) => new Date(a.created || 0) - new Date(b.created || 0));
+        replies.id = `replies-${comment.id}`;
+        replies.hidden = true;
+        const viewReplies = makeIconButton("viewReplies", "");
+        viewReplies.classList.add("comment-item__thread-button");
+        viewReplies.setAttribute("aria-expanded", "false");
+        viewReplies.setAttribute("aria-controls", replies.id);
+        const replyCount = document.createElement("span");
+        replyCount.className = "comment-item__like-count";
+        replyCount.textContent = String(totalReplies);
+        viewReplies.append(replyCount);
+        const updateViewButton = () => {
+          const label = `${replies.hidden ? "View" : "Hide"} ${totalReplies === 1 ? "reply" : "replies"}`;
+          viewReplies.setAttribute("aria-label", `${label} · ${totalReplies}`);
+          viewReplies.title = `${label} (${totalReplies})`;
+          viewReplies.setAttribute("aria-expanded", String(!replies.hidden));
+        };
+        updateViewButton();
+        actions.append(viewReplies);
+
         const controls = document.createElement("div");
         controls.className = "comment-item__thread-controls";
         const more = document.createElement("button");
         more.className = "comment-item__thread-toggle";
         more.type = "button";
+        more.setAttribute("aria-expanded", "false");
         more.setAttribute("aria-controls", `replies-${comment.id}`);
-        replies.id = `replies-${comment.id}`;
         const less = document.createElement("button");
         less.className = "comment-item__thread-toggle";
         less.type = "button";
-        less.textContent = "Less";
+        less.textContent = "See less";
         less.hidden = true;
+        controls.hidden = true;
 
         const renderReplies = () => {
-          const visibleCount = Math.min(
-            comment.replies.length,
-            Math.max(1, replyRevealCounts.get(comment.id) || 1)
-          );
-          replies.replaceChildren(
-            ...comment.replies
-              .slice(0, visibleCount)
-              .map(child => renderComment(child, authenticated))
-          );
-          more.hidden = visibleCount >= comment.replies.length;
-          more.textContent = `More replies (${comment.replies.length - visibleCount})`;
-          less.hidden = visibleCount <= 1;
+          const visibleCount = Math.min(totalReplies, threadRevealCounts.get(comment.id) || 3);
+          replies.replaceChildren();
+          threadReplies
+            .slice(0, visibleCount)
+            .forEach(threadReply => replies.append(renderComment(threadReply, authenticated, true)));
+          more.hidden = visibleCount >= totalReplies;
+          more.textContent = `More replies (${totalReplies - visibleCount})`;
+          more.setAttribute("aria-expanded", String(visibleCount > 3));
+          less.hidden = visibleCount <= 3;
         };
 
+        viewReplies.addEventListener("click", () => {
+          if (replies.hidden) {
+            replies.hidden = false;
+            threadRevealCounts.set(comment.id, 3);
+            renderReplies();
+          } else {
+            replies.hidden = true;
+            replies.replaceChildren();
+            threadRevealCounts.delete(comment.id);
+          }
+          controls.hidden = replies.hidden || totalReplies <= 3;
+          updateViewButton();
+        });
+
         more.addEventListener("click", () => {
-          const current = replyRevealCounts.get(comment.id) || 1;
-          replyRevealCounts.set(comment.id, current + 1);
+          const current = threadRevealCounts.get(comment.id) || 3;
+          threadRevealCounts.set(comment.id, Math.min(totalReplies, current + 3));
           renderReplies();
           if (more.hidden) less.focus();
         });
         less.addEventListener("click", () => {
-          replyRevealCounts.set(comment.id, 1);
-          const resetDescendants = parent => {
-            parent.replies.forEach(child => {
-              replyRevealCounts.delete(child.id);
-              resetDescendants(child);
-            });
-          };
-          resetDescendants(comment);
+          threadRevealCounts.set(comment.id, 3);
           renderReplies();
           more.focus();
         });
         item.append(replies);
-        if (comment.replies.length > 1) {
+        if (totalReplies > 3) {
           controls.append(more, less);
           item.append(controls);
         }
-        renderReplies();
       }
       return item;
     }

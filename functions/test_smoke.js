@@ -1,3 +1,5 @@
+import { canManageComment, COMMENT_EDIT_DELETE_WINDOW_MS } from './engagement.js';
+
 const baseUrl = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
 
 const checks = [
@@ -20,6 +22,51 @@ const checks = [
 ];
 
 let failed = false;
+
+const commentCreated = Date.parse('2026-12-15T08:00:00.000Z');
+const userComment = {
+  author_user: 'reader-id',
+  author_admin: '',
+  created: new Date(commentCreated).toISOString()
+};
+const reader = { collectionName: 'users', id: 'reader-id' };
+const commentPermissionChecks = [
+  [
+    'owner can manage comment before five-minute limit',
+    canManageComment(userComment, reader, commentCreated + COMMENT_EDIT_DELETE_WINDOW_MS - 1),
+    true
+  ],
+  [
+    'owner cannot manage comment at five-minute limit',
+    canManageComment(userComment, reader, commentCreated + COMMENT_EDIT_DELETE_WINDOW_MS),
+    false
+  ],
+  [
+    'another user cannot manage comment within time limit',
+    canManageComment(userComment, { collectionName: 'users', id: 'other-reader' }, commentCreated),
+    false
+  ],
+  [
+    'admin owner can manage comment after five-minute limit',
+    canManageComment(
+      { author_user: '', author_admin: 'admin-id', created: userComment.created },
+      { collectionName: 'admins', id: 'admin-id' },
+      commentCreated + COMMENT_EDIT_DELETE_WINDOW_MS
+    ),
+    true
+  ],
+  [
+    'invalid comment timestamp does not grant management access',
+    canManageComment({ ...userComment, created: 'invalid' }, reader, commentCreated),
+    false
+  ]
+];
+
+for (const [label, actual, expected] of commentPermissionChecks) {
+  const ok = actual === expected;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${label}`);
+  if (!ok) failed = true;
+}
 
 for (const [path, expectedType] of checks) {
   try {

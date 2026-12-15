@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 const GUEST_COOKIE = "fantomixx_guest";
 const GUEST_COOKIE_MAX_AGE = 365 * 24 * 60 * 60 * 1000;
 const POCKETBASE_ID = /^[a-z0-9]{15}$/;
+export const COMMENT_EDIT_DELETE_WINDOW_MS = 5 * 60 * 1000;
 
 function isPocketBaseId(value) {
   return typeof value === "string" && POCKETBASE_ID.test(value);
@@ -93,6 +94,18 @@ function accountOwnership(record, account, userField, adminField) {
   return account.collectionName === "admins"
     ? record[adminField] === account.id
     : record[userField] === account.id;
+}
+
+export function canManageComment(record, account, now = Date.now()) {
+  if (!account || !accountOwnership(record, account, "author_user", "author_admin")) {
+    return false;
+  }
+  if (account.collectionName === "admins") return true;
+
+  const createdAt = Date.parse(record.created);
+  return Number.isFinite(createdAt)
+    && createdAt <= now
+    && now < createdAt + COMMENT_EDIT_DELETE_WINDOW_MS;
 }
 
 function orFilter(field, ids) {
@@ -337,6 +350,10 @@ export function registerEngagementRoutes(app, {
       const isOwner = viewer.account && (authorIsAdmin
         ? viewer.account.collectionName === "admins" && comment.author_admin === viewer.account.id
         : viewer.account.collectionName === "users" && comment.author_user === viewer.account.id);
+      const canManage = Boolean(isOwner && canManageComment(comment, viewer.account));
+      const createdAt = isOwner && viewer.account.collectionName === "users"
+        ? Date.parse(comment.created)
+        : NaN;
       return {
         id: comment.id,
         content: comment.content,
@@ -349,7 +366,12 @@ export function registerEngagementRoutes(app, {
         },
         likeCount: likes.counts.get(comment.id) || 0,
         liked: likes.liked.has(comment.id),
-        isOwner: Boolean(isOwner)
+        isOwner: Boolean(isOwner),
+        canEdit: canManage,
+        canDelete: canManage,
+        manageUntil: Number.isFinite(createdAt)
+          ? new Date(createdAt + COMMENT_EDIT_DELETE_WINDOW_MS).toISOString()
+          : null
       };
     });
   }
@@ -500,6 +522,9 @@ export function registerEngagementRoutes(app, {
       if (!accountOwnership(record, req.authenticatedAccount, "author_user", "author_admin")) {
         return res.status(403).json({ error: "You can only edit your own comments." });
       }
+      if (!canManageComment(record, req.authenticatedAccount)) {
+        return res.status(403).json({ error: "Comments can only be edited or deleted within 5 minutes of posting." });
+      }
       const updated = await collection.update(commentId, { content }, { requestKey: null });
       const viewer = {
         account: req.authenticatedAccount,
@@ -527,6 +552,9 @@ export function registerEngagementRoutes(app, {
       const record = await collection.getOne(commentId, { requestKey: null });
       if (!accountOwnership(record, req.authenticatedAccount, "author_user", "author_admin")) {
         return res.status(403).json({ error: "You can only delete your own comments." });
+      }
+      if (!canManageComment(record, req.authenticatedAccount)) {
+        return res.status(403).json({ error: "Comments can only be edited or deleted within 5 minutes of posting." });
       }
       await collection.delete(commentId, { requestKey: null });
       return res.json({ ok: true });
