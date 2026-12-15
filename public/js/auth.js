@@ -159,10 +159,10 @@ document.addEventListener("DOMContentLoaded", () => {
       showMessage("");
       setPending(form, true, "Sending…");
       try {
-        const result = await post("/api/auth/password-reset", {
-          email: document.getElementById("reset-email").value.trim()
-        });
-        showMessage(result.message, "success");
+        await window.FantomixxPasswordReset.request(
+          document.getElementById("reset-email").value.trim()
+        );
+        showMessage("If an account exists with that email, password reset instructions will be sent.", "success");
         form.reset();
       } catch (error) {
         showMessage(error.message, "error");
@@ -176,7 +176,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const form = document.getElementById("reset-password-form");
     const password = document.getElementById("new-password");
     const confirmation = document.getElementById("confirm-password");
-    const token = new URLSearchParams(location.search).get("token") || "";
+    const params = new URLSearchParams(location.search);
+    const token = params.get("token") || "";
+    const collection = params.get("collection") || "";
     if (!form || !password || !confirmation) return;
 
     const validateConfirmation = () => {
@@ -189,7 +191,7 @@ document.addEventListener("DOMContentLoaded", () => {
     password.addEventListener("input", validateConfirmation);
     confirmation.addEventListener("input", validateConfirmation);
 
-    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    if (!token || !["users", "admins"].includes(collection)) {
       showMessage("This reset link is invalid or expired. Request a new one to continue.", "error");
       form.hidden = true;
       return;
@@ -202,11 +204,12 @@ document.addEventListener("DOMContentLoaded", () => {
       showMessage("");
       setPending(form, true, "Updating…");
       try {
-        await post("/api/auth/password-reset/confirm", {
+        await window.FantomixxPasswordReset.confirm(
+          collection,
           token,
-          password: password.value,
-          passwordConfirm: confirmation.value
-        });
+          password.value,
+          confirmation.value
+        );
         form.hidden = true;
         showMessage("Your password has been updated. You can now log in with your new password.", "success");
         const login = document.createElement("a");

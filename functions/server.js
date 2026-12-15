@@ -8,7 +8,6 @@ import { fileURLToPath } from 'url';
 import multer from 'multer';
 import session from 'express-session';
 import bodyParser from 'body-parser';
-import { createHash, randomBytes } from 'node:crypto';
 import { pb, createPocketBaseClient } from './pb.js';
 import { registerEngagementRoutes } from './engagement.js';
 import {
@@ -29,8 +28,6 @@ if (!SESSION_SECRET || SESSION_SECRET.length < 24 || /your-secret|change-me|secr
 }
 const app = express();
 app.set('trust proxy', 1);
-const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -101,14 +98,6 @@ function normalizeUserRole(record, collectionName) {
 
 function normalizeAccountStatus(record) {
   return record.active !== false;
-}
-
-function getPasswordResetBaseUrl(req) {
-  const host = req.get('host') || '';
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(host)) {
-    return `${req.protocol}://${host}`;
-  }
-  return PUBLIC_BASE_URL || getBaseUrl(req);
 }
 
 async function getAuthenticatedAccount(req) {
@@ -281,6 +270,18 @@ function authRateLimit({ windowMs = 15 * 60 * 1000, limit = 10 } = {}) {
 
 // Health test
 app.get('/api/test', (req, res) => res.json({ ok: true }));
+
+app.get('/api/public-config', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    pocketBaseUrl: (process.env.PB_URL || 'http://localhost:8090').replace(/\/$/, ''),
+    emailjs: {
+      serviceId: process.env.EMAILJS_SERVICE_ID?.trim() || '',
+      templateId: process.env.EMAILJS_TEMPLATE_ID?.trim() || '',
+      publicKey: process.env.EMAILJS_PUBLIC_KEY?.trim() || ''
+    }
+  });
+});
 
 // Get all comics
 app.get('/api/comics', async (req, res) => {
@@ -499,195 +500,6 @@ app.post('/api/auth/verification', authRateLimit({ windowMs: 15 * 60 * 1000, lim
   });
 });
 
-app.post('/api/auth/password-reset', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 5 }), async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    return res.status(400).json({ error: 'Enter a valid email address.' });
-  }
-
-  const emailJs = {
-    serviceId: process.env.EMAILJS_SERVICE_ID?.trim(),
-    templateId: process.env.EMAILJS_TEMPLATE_ID?.trim(),
-    publicKey: process.env.EMAILJS_PUBLIC_KEY?.trim(),
-    privateKey: process.env.EMAILJS_PRIVATE_KEY?.trim()
-  };
-  if (Object.values(emailJs).some(value => !value)) {
-    return res.status(503).json({ error: 'Password reset email is not configured on this server.' });
-  }
-
-  try {
-    const adminPB = await getSuperuserClient();
-    let account = null;
-    let accountCollection = null;
-    for (const candidate of ['users', 'admins']) {
-      try {
-        const matches = await adminPB.collection(candidate).getFullList({
-          filter: adminPB.filter('email ~ {:email}', { email }),
-          fields: 'id,email,name,active',
-          requestKey: null
-        });
-        account = matches.find(record => String(record.email || '').toLowerCase() === email && record.active !== false) || null;
-        if (account) {
-          accountCollection = candidate;
-          break;
-        }
-      } catch (error) {
-        if (error?.status !== 404) throw error;
-      }
-    }
-
-    if (account) {
-      const tokenCollection = adminPB.collection('password_reset_tokens');
-      const token = randomBytes(32).toString('base64url');
-      const tokenHash = createHash('sha256').update(token).digest('hex');
-      const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString();
-      const resetUrl = new URL('/reset-password', `${getPasswordResetBaseUrl(req)}/`);
-      resetUrl.searchParams.set('token', token);
-      const record = await tokenCollection.create({
-        token_hash: tokenHash,
-        account_collection: accountCollection,
-        account_id: account.id,
-        expires_at: expiresAt
-      }, { requestKey: null });
-
-      let emailSent = false;
-      try {
-        const emailResponse = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            service_id: emailJs.serviceId,
-            template_id: emailJs.templateId,
-            user_id: emailJs.publicKey,
-            accessToken: emailJs.privateKey,
-            template_params: {
-              to_email: account.email,
-              user_name: account.name || 'Reader',
-              reset_url: resetUrl.toString(),
-              expires_in_minutes: PASSWORD_RESET_TTL_MS / 60000
-            }
-          }),
-          signal: AbortSignal.timeout(10000)
-        });
-        if (!emailResponse.ok) {
-          const responseText = await emailResponse.text();
-          const providerMessage = [emailJs.publicKey, emailJs.privateKey, account.email, token, resetUrl.toString()]
-            .filter(Boolean)
-            .reduce((message, secret) => message.replaceAll(secret, '[redacted]'), responseText)
-            .replace(/[^\S\r\n]+/g, ' ')
-            .replace(/[\r\n]+/g, ' ')
-            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
-            .slice(0, 240);
-          console.error(
-            `EmailJS password reset delivery failed (${emailResponse.status}):`,
-            providerMessage || 'No provider message returned.'
-          );
-        } else {
-          emailSent = true;
-        }
-      } catch (error) {
-        if (error?.name === 'TimeoutError') {
-          console.error('EmailJS password reset delivery timed out after 10 seconds.');
-        } else {
-          console.error(
-            'EmailJS password reset delivery failed:',
-            error?.cause?.code || error?.code || error?.name || 'unknown'
-          );
-        }
-      }
-
-      if (!emailSent) {
-        try {
-          await tokenCollection.delete(record.id, { requestKey: null });
-        } catch (cleanupError) {
-          console.error('Could not remove an unsent password reset token:', cleanupError?.status || 'unknown');
-        }
-      } else {
-        try {
-          const previousTokens = await tokenCollection.getFullList({
-            filter: adminPB.filter(
-              'account_collection = {:collection} && account_id = {:id} && created < {:created}',
-              { collection: accountCollection, id: account.id, created: record.created }
-            ),
-            requestKey: null
-          });
-          await Promise.all(previousTokens.map(previous => tokenCollection.delete(previous.id, { requestKey: null })));
-        } catch (cleanupError) {
-          console.error('Could not invalidate older password reset tokens:', cleanupError?.status || cleanupError?.name || 'unknown');
-        }
-      }
-    }
-  } catch (error) {
-    console.error('Password reset request could not be completed:', error?.status || error?.name || 'unknown');
-  }
-
-  return res.status(202).json({
-    ok: true,
-    message: 'If an account exists with that email, password reset instructions will be sent.'
-  });
-});
-
-app.post('/api/auth/password-reset/confirm', authRateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }), async (req, res) => {
-  const token = String(req.body?.token || '').trim();
-  const password = String(req.body?.password || '');
-  const passwordConfirm = String(req.body?.passwordConfirm || '');
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
-    return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-  }
-  if (Buffer.byteLength(password, 'utf8') < 8 || Buffer.byteLength(password, 'utf8') > 72) {
-    return res.status(400).json({ error: 'Password must be between 8 and 72 bytes.' });
-  }
-  if (password !== passwordConfirm) {
-    return res.status(400).json({ error: 'Passwords do not match.' });
-  }
-
-  try {
-    const adminPB = await getSuperuserClient();
-    const tokenHash = createHash('sha256').update(token).digest('hex');
-    const tokenCollection = adminPB.collection('password_reset_tokens');
-    let resetRecord;
-    try {
-      resetRecord = await tokenCollection.getFirstListItem(
-        adminPB.filter('token_hash = {:tokenHash}', { tokenHash }),
-        { requestKey: null }
-      );
-    } catch (error) {
-      if (error?.status === 404) {
-        return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-      }
-      throw error;
-    }
-
-    if (Date.parse(resetRecord.expires_at) <= Date.now()) {
-      await tokenCollection.delete(resetRecord.id, { requestKey: null });
-      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-    }
-    if (!['users', 'admins'].includes(resetRecord.account_collection)) {
-      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-    }
-
-    const accountCollection = adminPB.collection(resetRecord.account_collection);
-    const account = await accountCollection.getOne(resetRecord.account_id, { requestKey: null });
-    if (account.active === false) {
-      await tokenCollection.delete(resetRecord.id, { requestKey: null });
-      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-    }
-
-    await tokenCollection.delete(resetRecord.id, { requestKey: null });
-    await accountCollection.update(resetRecord.account_id, {
-      password,
-      passwordConfirm
-    }, { requestKey: null });
-    return res.json({ ok: true });
-  } catch (error) {
-    if (error?.status === 404) {
-      return res.status(400).json({ error: 'The reset link is invalid or expired.' });
-    }
-    console.error('Password reset confirmation failed:', error?.status || error?.name || 'unknown');
-    return res.status(500).json({ error: 'The password could not be reset. Please request a new link.' });
-  }
-});
-
 app.get('/api/auth/session', async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
@@ -735,7 +547,7 @@ app.get('/api/files/:collection/:record/:filename', async (req, res) => {
   const collection = encodeURIComponent(req.params.collection);
   const record = encodeURIComponent(req.params.record);
   const filename = encodeURIComponent(req.params.filename);
-  const pocketBaseUrl = (process.env.PB_URL || 'http://127.0.0.1:8090').replace(/\/$/, '');
+  const pocketBaseUrl = (process.env.PB_URL || 'http://localhost:8090').replace(/\/$/, '');
 
   try {
     const response = await fetch(`${pocketBaseUrl}/api/files/${collection}/${record}/${filename}`);
@@ -1455,6 +1267,20 @@ app.get('/.well-known/security.txt', (req, res) => {
 });
 
 // ===================== STATIC FILES & FRONTEND FALLBACK =====================
+
+app.get('/vendor/pocketbase/pocketbase.umd.js', (req, res, next) => {
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'node_modules/pocketbase/dist/pocketbase.umd.js'), error => {
+    if (error) next(error);
+  });
+});
+
+app.get('/vendor/emailjs/email.min.js', (req, res, next) => {
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'node_modules/@emailjs/browser/dist/email.min.js'), error => {
+    if (error) next(error);
+  });
+});
 
 // Serve admin assets
 app.use('/admin-assets', express.static(path.join(__dirname, '../admin')));

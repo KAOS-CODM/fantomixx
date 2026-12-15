@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import PocketBase from 'pocketbase';
 import { canManageComment, COMMENT_EDIT_DELETE_WINDOW_MS } from './engagement.js';
 
 const baseUrl = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
@@ -16,6 +20,8 @@ const checks = [
   ['/signup', 'text/html'],
   ['/forgot-password', 'text/html'],
   ['/reset-password', 'text/html'],
+  ['/vendor/emailjs/email.min.js', 'javascript'],
+  ['/vendor/pocketbase/pocketbase.umd.js', 'javascript'],
   ['/comic', 'text/html'],
   ['/genres', 'text/html'],
   ['/admin-login', 'text/html']
@@ -61,6 +67,43 @@ const commentPermissionChecks = [
     false
   ]
 ];
+
+const resetPaths = [];
+const resetServer = createServer((req, res) => {
+  resetPaths.push(req.url);
+  req.resume();
+  req.on('end', () => {
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+    res.end('{}');
+  });
+});
+resetServer.listen(0, '127.0.0.1');
+await once(resetServer, 'listening');
+try {
+  const { port } = resetServer.address();
+  const resetClient = new PocketBase(`http://127.0.0.1:${port}`);
+  resetClient.autoCancellation(false);
+  await resetClient.collection('users').requestPasswordReset('reader@example.test');
+  await resetClient.collection('admins').requestPasswordReset('admin@example.test');
+  await resetClient.collection('users').confirmPasswordReset(
+    'test-token',
+    'ValidPass123!',
+    'ValidPass123!'
+  );
+  assert.deepEqual(resetPaths, [
+    '/api/collections/users/request-password-reset',
+    '/api/collections/admins/request-password-reset',
+    '/api/collections/users/confirm-password-reset'
+  ]);
+  console.log('PASS PocketBase password reset uses the correct auth collection endpoints');
+} catch (error) {
+  console.log(`FAIL PocketBase password reset endpoint test ${error.message}`);
+  failed = true;
+} finally {
+  await new Promise((resolve, reject) => {
+    resetServer.close(error => error ? reject(error) : resolve());
+  });
+}
 
 for (const [label, actual, expected] of commentPermissionChecks) {
   const ok = actual === expected;
@@ -118,15 +161,19 @@ try {
 }
 
 try {
-  const response = await fetch(`${baseUrl}/api/auth/password-reset/confirm`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: 'invalid', password: 'password123', passwordConfirm: 'password123' })
-  });
-  console.log(`${response.status === 400 ? 'PASS' : 'FAIL'} malformed password reset token ${response.status}`);
-  if (response.status !== 400) failed = true;
+  const response = await fetch(`${baseUrl}/api/public-config`, { cache: 'no-store' });
+  const config = await response.json();
+  const ok = response.ok
+    && typeof config.pocketBaseUrl === 'string'
+    && typeof config.emailjs?.serviceId === 'string'
+    && typeof config.emailjs?.templateId === 'string'
+    && typeof config.emailjs?.publicKey === 'string'
+    && !Object.keys(config).some(key => /private|secret/i.test(key))
+    && !Object.keys(config.emailjs).some(key => /private|secret/i.test(key));
+  console.log(`${ok ? 'PASS' : 'FAIL'} public runtime config excludes privileged credentials ${response.status}`);
+  if (!ok) failed = true;
 } catch (error) {
-  console.log(`FAIL malformed password reset token ${error.message}`);
+  console.log(`FAIL public runtime config ${error.message}`);
   failed = true;
 }
 

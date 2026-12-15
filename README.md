@@ -64,7 +64,48 @@ From the code:
 
 - `PORT` – Express port (default: `3000`)
 - `SESSION_SECRET` – Express session secret
-- `PB_URL` – PocketBase base URL (default: `http://127.0.0.1:8090`)
+- `PB_URL` – PocketBase base URL (default: `http://localhost:8090`)
+- `PB_ADMIN_EMAIL` and `PB_ADMIN_PASSWORD` – private PocketBase superuser
+  credentials used by trusted server operations; never expose these to browsers.
+- `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, and `EMAILJS_PUBLIC_KEY` –
+  public EmailJS settings for the contact and recommendation forms. They are
+  exposed by `/api/public-config`; never configure an EmailJS private key.
+
+### Email and password reset configuration
+
+The contact and recommendation forms use the official EmailJS browser SDK.
+Configure `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, and `EMAILJS_PUBLIC_KEY`
+in local `functions/.env` and as Render environment variables. The public
+configuration endpoint returns only these public EmailJS values and the
+PocketBase URL. In EmailJS, allow the exact origins `http://localhost:3000`
+and `https://fantomixx.onrender.com`; do not substitute `127.0.0.1` for the
+local origin. Set the template's recipient to the Fantomixx support address;
+do not accept a recipient address from form input. The shared template should use
+`{{form_type}}`, `{{from_name}}`, `{{reply_to}}`, `{{subject}}`, and
+`{{message}}`.
+
+The browser password-reset flow calls PocketBase directly, so the PocketBase
+CORS configuration must allow `http://localhost:3000` and
+`https://fantomixx.onrender.com`.
+
+Password reset is handled by PocketBase, not EmailJS. The client requests
+resets from both `users` and `admins` auth collections and confirms the
+PocketBase-generated token with the matching collection. In each PocketBase
+auth collection's reset-email template, use a Fantomixx URL that identifies
+the collection, for example:
+
+```text
+https://fantomixx.onrender.com/reset-password?collection=users&token={TOKEN}
+```
+
+For the `admins` auth collection, set `collection=admins`. Keep PocketBase's
+reset-token expiry and one-time validation enabled. Remove the obsolete
+`EMAILJS_PRIVATE_KEY` setting from Render; the application no longer uses it.
+
+If Render logs `Failed to authenticate` from a PocketBase-backed route, verify
+that `PB_URL` points to the hosted PocketBase instance and that
+`PB_ADMIN_EMAIL` / `PB_ADMIN_PASSWORD` are valid `_superusers` credentials.
+This is separate from EmailJS delivery.
 
 ---
 

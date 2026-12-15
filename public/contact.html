@@ -23,12 +23,32 @@
         <p>Questions, suggestions or a problem with a chapter? Send us the details.</p>
       </section>
       <article class="content-panel">
-        <h2>Contact</h2>
-        <p>Email <a href="mailto:hello@fantomixx.com">hello@fantomixx.com</a> and we’ll take a look.</p>
-        <h2>Report a chapter issue</h2>
-        <p>Include the comic title, chapter number and a short description of what went wrong.</p>
-        <h2>Share feedback</h2>
-        <p>Tell us what would make reading and discovering comics better for you.</p>
+        <h2>Send us a message</h2>
+        <p>For a chapter report, include the comic title and chapter number. You can also email us at <a href="mailto:hello@fantomixx.com">hello@fantomixx.com</a>.</p>
+        <form id="contact-form" class="auth-form contact-form" data-emailjs-form="contact">
+          <div class="field">
+            <label for="contact-name">Your name</label>
+            <input id="contact-name" name="name" type="text" autocomplete="name" required maxlength="80">
+          </div>
+          <div class="field">
+            <label for="contact-email">Email address</label>
+            <input id="contact-email" name="email" type="email" autocomplete="email" required maxlength="254">
+          </div>
+          <div class="field">
+            <label for="contact-subject">Subject</label>
+            <input id="contact-subject" name="subject" type="text" required maxlength="120">
+          </div>
+          <div class="field">
+            <label for="contact-message">Message</label>
+            <textarea id="contact-message" name="message" rows="6" required maxlength="3000"></textarea>
+          </div>
+          <div class="email-honeypot" aria-hidden="true">
+            <label for="contact-website">Leave this field empty</label>
+            <input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <button class="button" type="submit">Send message</button>
+          <p class="form-message" role="status" aria-live="polite"></p>
+        </form>
       </article>
     </main>
     <div id="dynamic-footer"></div>
@@ -36,5 +56,7 @@
     <script src="js/nav.js"></script>
     <script src="js/search-bar.js"></script>
     <script src="js/footer.js"></script>
+    <script src="/vendor/emailjs/email.min.js"></script>
+    <script src="/js/emailjs-forms.js"></script>
   </body>
 </html>

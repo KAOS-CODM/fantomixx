@@ -82,7 +82,8 @@ relations and uniqueness constraints.
 ## Express API shape
 
 - `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/session`,
-  `POST /api/auth/logout`, and password-reset request/confirm endpoints.
+  and `POST /api/auth/logout`. Password-reset request and confirmation use
+  PocketBase's native auth-collection endpoints directly from the frontend.
 - `GET/POST/DELETE /api/account/library...` and
   `GET/POST/DELETE /api/account/favorites...`.
 - `GET/POST /api/comics/:id/comments`; replies are posted with a validated
@@ -92,15 +93,17 @@ relations and uniqueness constraints.
 - Idempotent desired-state like endpoints for comics and comments; the database
   unique indexes are the final duplicate-like guard.
 
-Verification requests use PocketBase's configured email templates and SMTP
-settings. Password resets use the EmailJS REST API and a private
-`password_reset_tokens` collection. The EmailJS template must define
-`to_email`, `user_name`, `reset_url`, and `expires_in_minutes`; reset tokens
-expire after 30 minutes and are stored only as SHA-256 hashes. The EmailJS
-service ID, template ID, public key, and private key must be configured in the
-Express environment. Guest-like and authentication rate limits are in-memory
-and per IP; deployments with multiple Express instances should use a shared
-rate-limit store.
+Verification and password-reset requests use PocketBase's configured auth
+collection templates and SMTP settings. Password reset uses PocketBase's
+native request/confirm endpoints for the `users` and `admins` collections.
+Their reset email templates should link to the Fantomixx reset page with the
+matching collection name and PocketBase `{TOKEN}` value. EmailJS is used only
+by the public contact and recommendation forms through its browser SDK; the
+service ID, template ID, and public key are runtime public config, and no
+private key is used. The existing `password_reset_tokens` collection is
+legacy schema and is no longer read or written by the app. Guest-like and
+authentication rate limits are in-memory and per IP; deployments with
+multiple Express instances should use a shared rate-limit store.
 
 The account-engagement, comment-reply, and password-reset-token migrations are
 applied to the active local `pocketbase-local` database. The separate

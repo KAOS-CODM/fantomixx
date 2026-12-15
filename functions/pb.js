@@ -3,7 +3,7 @@ import PocketBase from 'pocketbase';
 
 dotenv.config();
 
-const pocketBaseUrl = process.env.PB_URL || 'http://127.0.0.1:8090';
+const pocketBaseUrl = process.env.PB_URL || 'http://localhost:8090';
 
 export function createPocketBaseClient() {
   return new PocketBase(pocketBaseUrl);

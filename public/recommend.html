@@ -24,7 +24,35 @@
       </section>
       <article class="content-panel">
         <h2>Send a suggestion</h2>
-        <p>Email <a href="mailto:recommend@fantomixx.com">recommend@fantomixx.com</a> with the title, author and a few words about why you recommend it.</p>
+        <p>Tell us about the comic and why you think it belongs in the library. You can also email <a href="mailto:recommend@fantomixx.com">recommend@fantomixx.com</a>.</p>
+        <form id="recommend-form" class="auth-form contact-form" data-emailjs-form="recommendation">
+          <div class="field">
+            <label for="recommend-name">Your name</label>
+            <input id="recommend-name" name="name" type="text" autocomplete="name" required maxlength="80">
+          </div>
+          <div class="field">
+            <label for="recommend-email">Email address</label>
+            <input id="recommend-email" name="email" type="email" autocomplete="email" required maxlength="254">
+          </div>
+          <div class="field">
+            <label for="recommend-title">Comic title</label>
+            <input id="recommend-title" name="comicTitle" type="text" required maxlength="160">
+          </div>
+          <div class="field">
+            <label for="recommend-creator">Creator (optional)</label>
+            <input id="recommend-creator" name="creator" type="text" maxlength="160">
+          </div>
+          <div class="field">
+            <label for="recommend-reason">Why do you recommend it?</label>
+            <textarea id="recommend-reason" name="reason" rows="5" required maxlength="2000"></textarea>
+          </div>
+          <div class="email-honeypot" aria-hidden="true">
+            <label for="recommend-website">Leave this field empty</label>
+            <input id="recommend-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <button class="button" type="submit">Send recommendation</button>
+          <p class="form-message" role="status" aria-live="polite"></p>
+        </form>
         <h2>What we’re looking for</h2>
         <p>We’re especially interested in fantasy, science fiction and action comics with striking art and memorable storytelling.</p>
       </article>
@@ -34,5 +62,7 @@
     <script src="js/nav.js"></script>
     <script src="js/search-bar.js"></script>
     <script src="js/footer.js"></script>
+    <script src="/vendor/emailjs/email.min.js"></script>
+    <script src="/js/emailjs-forms.js"></script>
   </body>
 </html>
