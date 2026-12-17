@@ -32,4 +32,14 @@ functions/check_undici.js
 public/js/read.txt
 fantomixx_comic_stories_xml
 pb.txt
-bb.txt
+bb*.txt
+
+# Local phase test scripts (not needed in production)
+functions/test_b2_cbz_ingest.js
+functions/test_b2_certification.js
+functions/test_b2_connection.js
+functions/test_b2_reader.js
+functions/test_cbz_ingest.js
+functions/test_chapter_upload.js
+functions/test_migration.js
+functions/test_superuser_lifecycle.js

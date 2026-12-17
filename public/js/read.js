@@ -168,6 +168,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // unified imageElements declaration
       let imageElements = [];
+      let b2ReaderGeneration = 0;
+      let b2AbortController = null;
 
       if (chapter.cbz) {
         // 📦 CBZ MODE - OPTIMIZED PROGRESSIVE LOADING
@@ -318,6 +320,138 @@ document.addEventListener("DOMContentLoaded", () => {
             if (spinner) spinner.style.display = "none";
           }
         })();
+      } else if (chapter.storageProvider === "b2") {
+        // B2 MODE - manifest + backend-mediated page images. The original
+        // CBZ is never downloaded; page order is the manifest order, which
+        // is the ZIP central-directory order recorded at ingestion.
+        const status = document.createElement("p");
+        status.className = "reader-status";
+        status.setAttribute("role", "status");
+        status.textContent = "Loading chapter…";
+        readerContainer.append(status);
+
+        const controller = new AbortController();
+        b2AbortController = controller;
+        const readerToken = ++b2ReaderGeneration;
+
+        (async () => {
+          let observer = null;
+          try {
+            const manifestUrl = chapter.manifestUrl || `/api/chapters/${encodeURIComponent(chapter.id)}/manifest`;
+            const manifestRes = await fetch(manifestUrl, { credentials: "same-origin", signal: controller.signal });
+            if (readerToken !== b2ReaderGeneration) return;
+            if (!manifestRes.ok) throw new Error(`Manifest request failed (${manifestRes.status})`);
+            const manifest = await manifestRes.json();
+            if (readerToken !== b2ReaderGeneration) return;
+            const pages = Array.isArray(manifest.pages) ? manifest.pages : [];
+            if (!pages.length) throw new Error("Chapter manifest contains no pages.");
+
+            status.remove();
+            if (spinner) spinner.style.display = "none";
+
+            const slots = [];
+            const renderPage = (pageIndex) => {
+              const slot = slots[pageIndex];
+              const page = pages[pageIndex];
+              if (!slot || !page || slot.loaded || slot.loading) return;
+              slot.loading = true;
+              const img = slot.image;
+              img.onload = () => {
+                slot.loading = false;
+                slot.loaded = true;
+                slot.container.classList.add("is-loaded");
+                if (slot.errorEl) { slot.errorEl.remove(); slot.errorEl = null; }
+              };
+              img.onerror = () => {
+                slot.loading = false;
+                slot.loaded = false;
+                img.removeAttribute("src");
+                if (slot.errorEl) return;
+                const wrap = document.createElement("div");
+                wrap.className = "reader-page-error";
+                wrap.setAttribute("role", "alert");
+                const message = document.createElement("p");
+                message.textContent = `Page ${pageIndex + 1} could not be loaded.`;
+                const retry = document.createElement("button");
+                retry.type = "button";
+                retry.className = "reader-control";
+                retry.textContent = "Retry";
+                retry.addEventListener("click", () => {
+                  wrap.remove();
+                  slot.errorEl = null;
+                  renderPage(pageIndex);
+                });
+                wrap.append(message, retry);
+                slot.container.append(wrap);
+                slot.errorEl = wrap;
+              };
+              img.loading = pageIndex === 0 ? "eager" : "lazy";
+              img.decoding = "async";
+              if (pageIndex === 0) {
+                try { img.fetchPriority = "high"; } catch { /* older browsers */ }
+              }
+              img.src = page.pageUrl || `/api/chapters/${encodeURIComponent(chapter.id)}/pages/${pageIndex}`;
+            };
+
+            pages.forEach((page, pageIndex) => {
+              const container = document.createElement("div");
+              container.className = "reader-page-slot";
+              container.setAttribute("data-page-index", String(pageIndex));
+              if (page.width && page.height) {
+                container.style.aspectRatio = `${page.width} / ${page.height}`;
+              }
+              const imageElement = document.createElement("img");
+              imageElement.className = "chapter-image";
+              imageElement.alt = `Page ${pageIndex + 1}`;
+              imageElement.style.width = "100%";
+              imageElement.style.display = "block";
+              imageElement.setAttribute("data-page-index", String(pageIndex));
+              container.appendChild(imageElement);
+              readerContainer.appendChild(container);
+              slots.push({ container, image: imageElement, index: pageIndex, loaded: false, loading: false, errorEl: null });
+            });
+
+            observer = new IntersectionObserver((entries) => {
+              entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                const pageIndex = Number.parseInt(entry.target.getAttribute("data-page-index"), 10);
+                if (!Number.isInteger(pageIndex)) return;
+                observer.unobserve(entry.target);
+                for (let i = pageIndex; i < Math.min(pageIndex + 5, pages.length); i += 1) {
+                  renderPage(i);
+                }
+              });
+            }, { rootMargin: "300px" });
+            slots.forEach((slot) => observer.observe(slot.container));
+
+            renderPage(0);
+            window.addEventListener("pagehide", () => {
+              controller.abort();
+              observer?.disconnect();
+            }, { once: true });
+
+            document.dispatchEvent(new Event("chapterLoaded"));
+          } catch (err) {
+            if (readerToken !== b2ReaderGeneration || controller.signal.aborted) return;
+            console.error("Error loading B2 chapter:", err);
+            status.className = "reader-error";
+            status.setAttribute("role", "alert");
+            status.textContent = "This chapter could not be loaded. Check your connection and try again.";
+            const backLink = document.createElement("a");
+            backLink.className = "reader-control";
+            backLink.href = `/chapter?id=${encodeURIComponent(comic.id)}`;
+            backLink.textContent = "Back to comic details";
+            status.append(document.createTextNode(" "), backLink);
+            if (spinner) spinner.style.display = "none";
+          }
+        })();
+      } else if (chapter.storageProvider === "b2-invalid") {
+        const message = document.createElement("p");
+        message.className = "reader-error";
+        message.setAttribute("role", "alert");
+        message.textContent = "This chapter's media could not be verified. Please try another chapter or contact support.";
+        readerContainer.append(message);
+        if (spinner) spinner.style.display = "none";
       }
       const chapterKey = `chapter-${chapter.id}`;
       const scrollKey = `${chapterKey}-scroll`;

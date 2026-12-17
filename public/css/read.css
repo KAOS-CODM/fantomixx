@@ -193,6 +193,29 @@
   background: #09080a !important;
 }
 
+.reader-status {
+  margin: 1rem;
+  padding: 1rem;
+  color: #d3cad6;
+}
+
+.reader-page-error {
+  display: grid;
+  gap: 0.75rem;
+  place-items: center;
+  padding: 2rem 1rem;
+  color: #f2c5ca;
+  text-align: center;
+}
+
+.reader-page-error p {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border: 1px solid #5e343b;
+  border-radius: 7px;
+  background: #27191d;
+}
+
 .chapter-image {
   width: 100%;
   height: auto;
