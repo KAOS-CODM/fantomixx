@@ -2,7 +2,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const JSZip = window.JSZip;
 
   const readerContainer = document.getElementById("reader-container");
-  const spinner = document.getElementById("spinner");
 
   const urlParams = new URLSearchParams(window.location.search);
   const comicId = urlParams.get("comic");
@@ -10,11 +9,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (!comicId || !chapterId) {
     readerContainer.innerHTML = "<p>Comic or chapter not specified.</p>";
-    if (spinner) spinner.style.display = "none";
-    return;
+        return;
   }
 
-  if (spinner) spinner.style.display = "flex";
 
   fetch(`${API_BASE_URL}/comics/${comicId}`)
     .then(async response => {
@@ -28,8 +25,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .then(comic => {
       if (!comic) {
         readerContainer.innerHTML = "<p>Comic not found.</p>";
-        if (spinner) spinner.style.display = "none";
-        return;
+                return;
       }
 
       const chapters = comic.chapters;
@@ -42,8 +38,7 @@ document.addEventListener("DOMContentLoaded", () => {
         message.setAttribute("role", "alert");
         message.textContent = "This chapter could not be found.";
         readerContainer.replaceChildren(message);
-        if (spinner) spinner.style.display = "none";
-        return;
+                return;
       }
 
       const toggleWrapper = document.createElement("div");
@@ -92,10 +87,17 @@ document.addEventListener("DOMContentLoaded", () => {
       chapterSelect.className = "reader-select";
       chapterSelect.setAttribute("aria-label", "Choose chapter");
 
+      const pageIndicator = document.createElement("span");
+      pageIndicator.id = "page-indicator";
+      pageIndicator.className = "reader-page-indicator";
+      pageIndicator.setAttribute("aria-live", "off");
+      pageIndicator.hidden = true;
+
       chapters.forEach(ch => {
         const option = document.createElement("option");
         option.value = ch.id;
-        option.textContent = ch.title ? `Chapter ${ch.title}` : `Chapter ${ch.order || ""}`;
+        const cleanTitle = ch.title ? String(ch.title).replace(/^chapter\s+/i, "") : "";
+        option.textContent = cleanTitle ? `Chapter ${cleanTitle}` : `Chapter ${ch.order || ""}`;
         if (ch.id === chapter.id) option.selected = true;
         chapterSelect.appendChild(option);
       });
@@ -141,7 +143,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
 
-      controls.append(backLink, previousLink, chapterSelect, nextLink, fullscreenButton, toggleWrapper);
+      controls.append(backLink, previousLink, pageIndicator, chapterSelect, nextLink, fullscreenButton, toggleWrapper);
       header.append(readerTitle, controls);
       readerContainer.replaceChildren(header);
 
@@ -171,16 +173,97 @@ document.addEventListener("DOMContentLoaded", () => {
       let b2ReaderGeneration = 0;
       let b2AbortController = null;
 
+      // --- Reading-progress registry -------------------------------------------
+      // One tracked image per page index, latest intersection ratio per page,
+      // and the current page derived from the latest state of *all* pages
+      // (not just the latest observer callback batch).
+      const progressState = {
+        registered: new Map(), // pageIndex -> img element
+        ratios: new Map(), // pageIndex -> latest intersectionRatio
+        currentIndex: 0,
+        totalPages: 0,
+        observer: null,
+        mutationObserver: null,
+        timer: null
+      };
+
+      function updatePageIndicator(pageIndex) {
+        if (!pageIndicator || !progressState.totalPages) return;
+        pageIndicator.textContent = `Page ${pageIndex + 1} / ${progressState.totalPages}`;
+        pageIndicator.hidden = false;
+      }
+
+      function applyLastReadHighlight() {
+        progressState.registered.forEach((img, idx) => {
+          img.classList.toggle("last-read", idx === progressState.currentIndex);
+        });
+      }
+
+      function registerProgressImage(img) {
+        const idx = Number.parseInt(img.getAttribute("data-page-index"), 10);
+        if (!Number.isInteger(idx) || idx < 0) return;
+        progressState.registered.set(idx, img);
+        if (idx === progressState.currentIndex) img.classList.add("last-read");
+        if (progressState.observer) progressState.observer.observe(img);
+      }
+
+      function computeCurrentPageIndex() {
+        let best = -1;
+        let bestDistance = Infinity;
+        let bestRatio = -1;
+        const viewportCenter = window.innerHeight / 2;
+        progressState.registered.forEach((img, idx) => {
+          const rect = typeof img.getBoundingClientRect === "function" ? img.getBoundingClientRect() : null;
+          if (rect && rect.height > 0) {
+            if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+            const distance = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
+            const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+            const ratio = Math.max(0, Math.min(1, visible / rect.height));
+            if (distance < bestDistance || (distance === bestDistance && ratio > bestRatio)) {
+              best = idx; bestDistance = distance; bestRatio = ratio;
+            }
+          } else {
+            const ratio = progressState.ratios.get(idx) || 0;
+            if (ratio > 0 && (ratio > bestRatio || (ratio === bestRatio && (best < 0 || idx < best)))) {
+              best = idx; bestRatio = ratio;
+            }
+          }
+        });
+        return best >= 0 ? best : progressState.currentIndex;
+      }
+
+      function saveProgressNow() {
+        progressState.currentIndex = computeCurrentPageIndex();
+        localStorage.setItem(scrollKey, window.scrollY);
+        localStorage.setItem(progressKey, progressState.currentIndex);
+        localStorage.setItem(comicProgressKey, JSON.stringify({
+          chapterId: chapter.id,
+          pageIndex: progressState.currentIndex,
+          lastRead: Date.now()
+        }));
+        applyLastReadHighlight();
+        updatePageIndicator(progressState.currentIndex);
+      }
+
+      function scheduleProgressSave() {
+        clearTimeout(progressState.timer);
+        progressState.timer = setTimeout(saveProgressNow, 200);
+      }
+
       if (chapter.cbz) {
         // 📦 CBZ MODE - OPTIMIZED PROGRESSIVE LOADING
         (async () => {
+          const status = document.createElement("p");
+          status.className = "reader-status";
+          status.setAttribute("role", "status");
+          status.textContent = "Loading chapter…";
+          readerContainer.append(status);
           try {
-            console.log("Fetching CBZ for chapter:", chapter.cbz);
-
             const res = await fetch(chapter.cbz);
             if (!res.ok) throw new Error(`Failed to fetch CBZ: ${res.status}`);
 
             const arrayBuffer = await res.arrayBuffer();
+            status.textContent = "Preparing pages…";
             const zip = await JSZip.loadAsync(arrayBuffer);
 
             let entries = [];
@@ -191,8 +274,9 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             if (!entries.length) {
-              readerContainer.innerHTML += "<p>No images found in CBZ.</p>";
-              if (spinner) spinner.style.display = "none";
+              status.className = "reader-error";
+              status.setAttribute("role", "alert");
+              status.textContent = "No images found in this chapter.";
               return;
             }
 
@@ -214,7 +298,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             if (!isOrdered(entries)) {
-              console.log("Images out of order → applying natural sort...");
               entries.sort((a, b) => {
                 const numA = extractNumber(a.name);
                 const numB = extractNumber(b.name);
@@ -223,8 +306,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
                 return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
               });
-            } else {
-              console.log("Images already in order → no sort applied.");
             }
 
             // --- PROGRESSIVE RENDERING ---
@@ -263,14 +344,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 imageElement.onload = () => {
                   imagesLoaded++;
-                  if (imagesLoaded === totalImages && spinner) spinner.style.display = "none";
+                  if (imageElement.naturalWidth > 0 && imageElement.naturalHeight > 0) {
+                    container.style.aspectRatio = `${imageElement.naturalWidth} / ${imageElement.naturalHeight}`;
+                  }
                 };
 
                 imageElement.onerror = (e) => {
                   console.error(`Failed to load page ${pageIndex}:`, e);
                   imageElement.alt = `Page ${pageIndex + 1} could not be loaded`;
                   imagesLoaded++;
-                  if (imagesLoaded === totalImages && spinner) spinner.style.display = "none";
                 };
 
                 container.innerHTML = "";
@@ -288,7 +370,7 @@ document.addEventListener("DOMContentLoaded", () => {
               await renderPage(i);
             }
 
-            if (spinner) spinner.style.display = "none";
+            status.remove();
 
             // Lazy load with Intersection Observer
             const observer = new IntersectionObserver((entries) => {
@@ -316,8 +398,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
           } catch (err) {
             console.error("Error loading CBZ:", err);
-            readerContainer.innerHTML += "<p>Failed to load Chapter.</p>";
-            if (spinner) spinner.style.display = "none";
+            status.className = "reader-error";
+            status.setAttribute("role", "alert");
+            status.textContent = "Failed to load chapter. Check your connection and try again.";
           }
         })();
       } else if (chapter.storageProvider === "b2") {
@@ -347,8 +430,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!pages.length) throw new Error("Chapter manifest contains no pages.");
 
             status.remove();
-            if (spinner) spinner.style.display = "none";
-
+            
             const slots = [];
             const renderPage = (pageIndex) => {
               const slot = slots[pageIndex];
@@ -442,8 +524,7 @@ document.addEventListener("DOMContentLoaded", () => {
             backLink.href = `/chapter?id=${encodeURIComponent(comic.id)}`;
             backLink.textContent = "Back to comic details";
             status.append(document.createTextNode(" "), backLink);
-            if (spinner) spinner.style.display = "none";
-          }
+                      }
         })();
       } else if (chapter.storageProvider === "b2-invalid") {
         const message = document.createElement("p");
@@ -451,7 +532,14 @@ document.addEventListener("DOMContentLoaded", () => {
         message.setAttribute("role", "alert");
         message.textContent = "This chapter's media could not be verified. Please try another chapter or contact support.";
         readerContainer.append(message);
-        if (spinner) spinner.style.display = "none";
+              } else {
+        // Legacy provider with no usable CBZ (or an unknown provider):
+        // surface an error instead of a silently blank reader.
+        const message = document.createElement("p");
+        message.className = "reader-error";
+        message.setAttribute("role", "alert");
+        message.textContent = "This chapter could not be loaded. It may not have media available.";
+        readerContainer.append(message);
       }
       const chapterKey = `chapter-${chapter.id}`;
       const scrollKey = `${chapterKey}-scroll`;
@@ -459,78 +547,90 @@ document.addEventListener("DOMContentLoaded", () => {
       const comicProgressKey = `progress_${comic.id}`;
 
       function initProgressTracking() {
+        if (progressState.observer) return;
         imageElements = document.querySelectorAll(".chapter-image");
 
         if (!imageElements.length) {
-          console.log("No images found yet, retrying...");
           setTimeout(initProgressTracking, 500);
           return;
         }
 
-        console.log(`Found ${imageElements.length} images for tracking`);
+        const slotElements = document.querySelectorAll(".reader-page-slot");
+        progressState.totalPages = slotElements.length || imageElements.length;
 
-        // Restore last scroll position
-        const savedScroll = localStorage.getItem(scrollKey);
-        if (savedScroll) {
-          setTimeout(() => window.scrollTo(0, parseInt(savedScroll, 10)), 100);
-        }
+        const savedProgress = Number.parseInt(localStorage.getItem(progressKey), 10);
+        const hasSavedIndex = Number.isInteger(savedProgress) && savedProgress >= 0 &&
+          savedProgress < progressState.totalPages;
+        progressState.currentIndex = hasSavedIndex ? savedProgress : 0;
 
-        // Restore last read progress
-        const savedProgress = localStorage.getItem(progressKey);
-        if (savedProgress && imageElements[savedProgress]) {
-          imageElements[savedProgress].classList.add("last-read");
-        }
+        imageElements.forEach(registerProgressImage);
+        updatePageIndicator(progressState.currentIndex);
 
-        // Efficient progress tracking with Intersection Observer + debouncing
-        let saveProgressTimeout;
-        const progressObserver = new IntersectionObserver(
-          (entries) => {
-            clearTimeout(saveProgressTimeout);
+        progressState.observer = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            const pageIndex = Number.parseInt(entry.target.getAttribute("data-page-index"), 10);
+            if (!Number.isInteger(pageIndex)) return;
+            if (entry.intersectionRatio > 0) progressState.ratios.set(pageIndex, entry.intersectionRatio);
+            else progressState.ratios.delete(pageIndex);
+          });
+          scheduleProgressSave();
+        }, { threshold: [0, 0.5, 1] });
+        progressState.registered.forEach((img) => progressState.observer.observe(img));
 
-            let currentIndex = 0;
-            let maxVisibility = 0;
-
-            entries.forEach(entry => {
-              const pageIndex = parseInt(entry.target.getAttribute("data-page-index"));
-              const visibility = entry.intersectionRatio;
-              if (visibility > maxVisibility) {
-                maxVisibility = visibility;
-                currentIndex = pageIndex;
+        // Register images rendered after initialization (legacy lazy batches).
+        if (typeof MutationObserver !== "undefined") {
+          progressState.mutationObserver = new MutationObserver((mutations) => {
+            for (const mutation of mutations) {
+              for (const node of mutation.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (node.classList?.contains("chapter-image")) registerProgressImage(node);
+                node.querySelectorAll?.(".chapter-image").forEach(registerProgressImage);
               }
-            });
+            }
+          });
+          progressState.mutationObserver.observe(readerContainer, { childList: true, subtree: true });
+        }
 
-            // Debounce progress save
-            saveProgressTimeout = setTimeout(() => {
-              localStorage.setItem(scrollKey, window.scrollY);
-              localStorage.setItem(progressKey, currentIndex);
+        window.addEventListener("scroll", scheduleProgressSave, { passive: true });
 
-              // Update comic-level progress for chapter page
-              const comicProgress = {
-                chapterId: chapter.id,
-                pageIndex: currentIndex,
-                lastRead: Date.now()
-              };
-              localStorage.setItem(comicProgressKey, JSON.stringify(comicProgress));
+        // Restore: the saved page slot is the primary anchor once it has a
+        // usable layout; the saved pixel offset is the compatibility fallback.
+        const savedScroll = localStorage.getItem(scrollKey);
+        const pixelFallback = () => {
+          const y = Number.parseInt(savedScroll, 10);
+          if (Number.isFinite(y)) window.scrollTo(0, y);
+        };
+        if (hasSavedIndex) {
+          const attemptRestore = (attemptsLeft) => {
+            const slot = [...document.querySelectorAll(".reader-page-slot")]
+              .find((el) => el.getAttribute("data-page-index") === String(savedProgress));
+            const target = slot || progressState.registered.get(savedProgress);
+            if (target) {
+              const rect = typeof target.getBoundingClientRect === "function"
+                ? target.getBoundingClientRect()
+                : null;
+              if (!rect || rect.height > 0) {
+                target.scrollIntoView({ block: "start" });
+                return;
+              }
+            }
+            if (attemptsLeft > 0) {
+              setTimeout(() => attemptRestore(attemptsLeft - 1), 150);
+              return;
+            }
+            pixelFallback();
+          };
+          attemptRestore(10);
+        } else if (savedScroll !== null) {
+          setTimeout(pixelFallback, 100);
+        }
 
-              // Update highlight
-              imageElements.forEach((img, i) => {
-                if (i === currentIndex) {
-                  img.classList.add("last-read");
-                } else {
-                  img.classList.remove("last-read");
-                }
-              });
-            }, 200);
-          },
-          { threshold: [0, 0.5, 1] }
-        );
-
-        imageElements.forEach(img => progressObserver.observe(img));
-
-        // Cleanup
+        // Flush the latest position before unload, then clean up observers.
         window.addEventListener("beforeunload", () => {
-          progressObserver.disconnect();
-          clearTimeout(saveProgressTimeout);
+          clearTimeout(progressState.timer);
+          saveProgressNow();
+          progressState.observer?.disconnect();
+          progressState.mutationObserver?.disconnect();
         });
       }
 
@@ -615,6 +715,5 @@ document.addEventListener("DOMContentLoaded", () => {
       backLink.textContent = "Back to comic details";
       readerContainer.replaceChildren(message, backLink);
       console.error(err);
-      if (spinner) spinner.style.display = "none";
-    });
+          });
 });

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Chapters — Fantomixx Admin</title>
+    <link rel="stylesheet" href="/admin-assets/admin-shell.css">
+  </head>
+  <body class="admin-shell-page" data-admin-shell data-active-nav="chapters">
+    <aside class="admin-sidebar" data-admin-sidebar aria-label="Admin navigation">
+      <a class="admin-brand" href="/admin/">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+      <nav class="admin-nav" aria-label="Workspace">
+        <p class="admin-nav-group-label">Library</p>
+        <a class="admin-nav-link" data-nav-key="dashboard" href="/admin/">Dashboard</a>
+        <a class="admin-nav-link" data-nav-key="comics" href="/admin/comics">Comics</a>
+        <a class="admin-nav-link" data-nav-key="chapters" href="/admin/chapters">Chapters</a>
+        <p class="admin-nav-group-label">People</p>
+        <a class="admin-nav-link" data-nav-key="users" href="/admin/users">Users</a>
+      </nav>
+      <div class="admin-sidebar-footer">
+        <span class="admin-identity" data-admin-identity>Administrator</span>
+        <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+      </div>
+    </aside>
+    <button class="admin-drawer-backdrop" type="button" data-admin-drawer-backdrop aria-label="Close navigation" hidden></button>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <button class="button button--quiet admin-menu-toggle" type="button" data-admin-menu-toggle aria-expanded="false" aria-controls="admin-sidebar">Menu</button>
+        <span class="admin-topbar-title">Chapters</span>
+        <div class="admin-topbar-actions">
+          <a class="button button--quiet" href="/comic">View public library</a>
+          <span class="admin-identity" data-admin-identity>Administrator</span>
+          <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <p class="eyebrow">Add reading content</p>
+        <h1>Chapters</h1>
+        <p class="admin-intro-text">Manage chapters for one comic at a time: preview CBZ page order, upload archives, and delete chapters. Page order always follows the ZIP archive order.</p>
+
+        <div class="admin-toolbar">
+          <div class="field">
+            <label for="u_comic_id">Comic</label>
+            <select id="u_comic_id" required disabled aria-describedby="uploadMsg">
+              <option value="">Loading comics...</option>
+            </select>
+            <span id="selectedComicLabel" class="field-hint" role="status"></span>
+          </div>
+          <span id="chaptersMsg" class="admin-message" role="status"></span>
+        </div>
+
+        <section aria-labelledby="chapter-list-heading">
+          <h2 id="chapter-list-heading">Chapters for selected comic</h2>
+          <div class="table-responsive">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">Order</th>
+                  <th scope="col">Title</th>
+                  <th scope="col">Storage</th>
+                  <th scope="col">Pages</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="chaptersTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section aria-labelledby="upload-chapters-heading" style="margin-top:2.5rem">
+          <h2 id="upload-chapters-heading">Upload chapters</h2>
+          <p class="admin-note">Choose one or more CBZ archives for the selected comic. If chapter details are omitted, the chapter number is inferred from the filename. You can optionally map filenames to chapter IDs and titles with JSON. Preview shows the exact ZIP archive order that will be committed.</p>
+
+          <div class="admin-form-grid">
+            <div class="field">
+              <label for="cbzFiles">CBZ files</label>
+              <input id="cbzFiles" type="file" accept=".cbz" multiple>
+            </div>
+            <div class="field field--wide">
+              <label for="chaptersMeta">Optional chapter mapping <span>(JSON)</span></label>
+              <textarea id="chaptersMeta" placeholder='{"Chapter 1.cbz":{"chapterId":"1","title":"Prologue"}}'></textarea>
+            </div>
+          </div>
+          <div class="admin-form-actions">
+            <button id="previewChBtn" class="button button--quiet" type="button" disabled>Preview order</button>
+            <button id="uploadChBtn" class="button" type="button" disabled>Upload chapters</button>
+            <span id="uploadMsg" class="admin-message" role="status"></span>
+            <span id="previewMsg" class="admin-message" role="status"></span>
+          </div>
+          <div id="previewResults" class="preview-results" aria-live="off"></div>
+          <pre id="uploadResults" class="upload-results" aria-live="polite"></pre>
+        </section>
+      </main>
+    </div>
+
+    <script src="/admin-assets/admin-shell.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script type="module" src="/admin-assets/chapters.js"></script>
+  </body>
+</html>

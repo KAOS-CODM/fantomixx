@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Comics — Fantomixx Admin</title>
+    <link rel="stylesheet" href="/admin-assets/admin-shell.css">
+  </head>
+  <body class="admin-shell-page" data-admin-shell data-active-nav="comics">
+    <aside class="admin-sidebar" data-admin-sidebar aria-label="Admin navigation">
+      <a class="admin-brand" href="/admin/">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+      <nav class="admin-nav" aria-label="Workspace">
+        <p class="admin-nav-group-label">Library</p>
+        <a class="admin-nav-link" data-nav-key="dashboard" href="/admin/">Dashboard</a>
+        <a class="admin-nav-link" data-nav-key="comics" href="/admin/comics">Comics</a>
+        <a class="admin-nav-link" data-nav-key="chapters" href="/admin/chapters">Chapters</a>
+        <p class="admin-nav-group-label">People</p>
+        <a class="admin-nav-link" data-nav-key="users" href="/admin/users">Users</a>
+      </nav>
+      <div class="admin-sidebar-footer">
+        <span class="admin-identity" data-admin-identity>Administrator</span>
+        <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+      </div>
+    </aside>
+    <button class="admin-drawer-backdrop" type="button" data-admin-drawer-backdrop aria-label="Close navigation" hidden></button>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <button class="button button--quiet admin-menu-toggle" type="button" data-admin-menu-toggle aria-expanded="false" aria-controls="admin-sidebar">Menu</button>
+        <span class="admin-topbar-title">Comics</span>
+        <div class="admin-topbar-actions">
+          <a class="button button--quiet" href="/comic">View public library</a>
+          <span class="admin-identity" data-admin-identity>Administrator</span>
+          <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <p class="eyebrow">Your catalog</p>
+        <h1>Comics</h1>
+        <p class="admin-intro-text">Browse the library, open a comic to edit it, or create a new one.</p>
+
+        <div class="admin-toolbar">
+          <div class="field">
+            <label for="comicsSearch">Filter loaded comics</label>
+            <input id="comicsSearch" type="search" placeholder="Title, author, status or ID">
+            <span class="field-hint">Filters only the currently loaded page; use pagination to browse the full library.</span>
+          </div>
+          <div class="admin-inline-actions">
+            <span id="comicsStatus" class="admin-message" role="status"></span>
+            <button id="comicsRefreshBtn" class="button button--quiet" type="button">Refresh</button>
+            <a id="newComicBtn" class="button" href="/admin/comic-form">New comic</a>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th scope="col">Cover</th>
+                <th scope="col">Title</th>
+                <th scope="col">Author</th>
+                <th scope="col">Status</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="comicsTableBody"></tbody>
+          </table>
+        </div>
+
+        <nav class="admin-pagination" aria-label="Comic pages">
+          <button id="comicsPrevBtn" class="button button--quiet" type="button" disabled>Previous</button>
+          <span id="comicsPageInfo" aria-live="off"></span>
+          <button id="comicsNextBtn" class="button button--quiet" type="button" disabled>Next</button>
+        </nav>
+      </main>
+    </div>
+
+    <script src="/admin-assets/admin-shell.js"></script>
+    <script type="module" src="/admin-assets/comics.js"></script>
+  </body>
+</html>

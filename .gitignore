@@ -43,3 +43,7 @@ functions/test_cbz_ingest.js
 functions/test_chapter_upload.js
 functions/test_migration.js
 functions/test_superuser_lifecycle.js
+functions/test_admin_shell.js
+functions/test_admin_comics.js
+functions/test_admin_chapters.js
+functions/test_admin_users.js

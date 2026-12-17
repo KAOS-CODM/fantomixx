@@ -404,7 +404,186 @@ async function showChaptersPopup(id) {
   }
 }
 
+let previewInFlight = false;
+let previewObjectUrls = [];
+
+function revokePreviewUrls() {
+  previewObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewObjectUrls = [];
+}
+
+function clearPreviewResults() {
+  revokePreviewUrls();
+  $("previewResults").replaceChildren();
+  $("previewMsg").textContent = "";
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB"];
+  let value = bytes;
+  let unit = -1;
+  do {
+    value /= 1024;
+    unit += 1;
+  } while (value >= 1024 && unit < units.length - 1);
+  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+// Thumbnails are generated locally from the already-selected File via JSZip,
+// keyed by the server-returned sourceName. Server order is never derived
+// from JSZip enumeration or filenames.
+async function buildPreviewThumbnails(file, pages) {
+  const byIndex = new Map();
+  if (typeof window.JSZip === "undefined") return byIndex;
+  try {
+    const zip = await window.JSZip.loadAsync(file);
+    const entries = new Map();
+    zip.forEach((_relativePath, entry) => {
+      if (!entry.dir && !entries.has(entry.name)) entries.set(entry.name, entry);
+    });
+    for (const page of pages) {
+      const entry = entries.get(page.sourceName);
+      if (!entry) continue;
+      try {
+        const blob = await entry.async("blob");
+        const url = URL.createObjectURL(blob);
+        previewObjectUrls.push(url);
+        byIndex.set(page.index, url);
+      } catch {
+        // Metadata preview remains usable without this thumbnail.
+      }
+    }
+  } catch {
+    return byIndex;
+  }
+  return byIndex;
+}
+
+async function handlePreviewChapters() {
+  if (previewInFlight) return;
+  const files = [...$("cbzFiles").files];
+  const resultsEl = $("previewResults");
+  if (!files.length) {
+    $("previewMsg").textContent = "Select at least one CBZ file to preview.";
+    return;
+  }
+
+  clearPreviewResults();
+  previewInFlight = true;
+  $("previewChBtn").disabled = true;
+  $("uploadChBtn").disabled = true;
+  try {
+    for (const file of files) {
+      const section = document.createElement("section");
+      section.className = "preview-section";
+      const heading = document.createElement("h3");
+      heading.className = "preview-file";
+      heading.textContent = file.name;
+      section.append(heading);
+      const status = document.createElement("p");
+      status.className = "preview-status";
+      status.setAttribute("role", "status");
+      status.textContent = "Inspecting…";
+      section.append(status);
+      resultsEl.append(section);
+
+      try {
+        const formData = new FormData();
+        formData.append("chapter", file, file.name);
+        const res = await fetch("/api/admin/chapters/preview", {
+          method: "POST",
+          body: formData,
+          credentials: "include",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `Preview failed (${res.status})`);
+        }
+        const pages = Array.isArray(data.pages) ? data.pages : [];
+        const thumbs = await buildPreviewThumbnails(file, pages);
+        status.remove();
+
+        const summary = document.createElement("p");
+        summary.className = "preview-summary";
+        summary.textContent = `${data.pageCount ?? pages.length} pages · ${formatBytes(data.archive?.size)} · ZIP archive order · Reading order: ZIP archive order`;
+        section.append(summary);
+
+        if (Array.isArray(data.warnings) && data.warnings.length) {
+          const list = document.createElement("ul");
+          list.className = "preview-warnings";
+          for (const warning of data.warnings) {
+            const item = document.createElement("li");
+            item.textContent = warning.count > 1 ? `${warning.message} (${warning.count})` : warning.message;
+            list.append(item);
+          }
+          section.append(list);
+        } else {
+          const ok = document.createElement("p");
+          ok.className = "preview-ok";
+          ok.textContent = "No ordering anomalies detected.";
+          section.append(ok);
+        }
+
+        const list = document.createElement("ol");
+        list.className = "preview-pages";
+        for (const page of pages) {
+          const row = document.createElement("li");
+          const indexLabel = document.createElement("span");
+          indexLabel.className = "preview-index";
+          indexLabel.textContent = `#${page.index + 1}`;
+          row.append(indexLabel);
+
+          const thumbUrl = thumbs.get(page.index);
+          if (thumbUrl) {
+            const img = document.createElement("img");
+            img.className = "preview-thumb";
+            img.src = thumbUrl;
+            img.alt = "";
+            img.loading = "lazy";
+            row.append(img);
+          } else {
+            const empty = document.createElement("span");
+            empty.className = "preview-thumb-empty";
+            empty.setAttribute("aria-hidden", "true");
+            row.append(empty);
+          }
+
+          const name = document.createElement("code");
+          name.textContent = page.sourceName;
+          const dims = document.createElement("span");
+          dims.className = "preview-dims";
+          dims.textContent = `${page.width} × ${page.height}`;
+          const format = document.createElement("span");
+          format.className = "preview-format";
+          format.textContent = page.format;
+          const size = document.createElement("span");
+          size.className = "preview-size";
+          size.textContent = formatBytes(page.size);
+          row.append(name, dims, format, size);
+          list.append(row);
+        }
+        section.append(list);
+      } catch (error) {
+        status.className = "preview-error";
+        status.setAttribute("role", "alert");
+        status.textContent = `Preview failed: ${error.message}`;
+      }
+    }
+    $("previewMsg").textContent = "Preview complete. Uploading uses this same ZIP order.";
+  } finally {
+    previewInFlight = false;
+    $("previewChBtn").disabled = !$("cbzFiles").files.length;
+    $("uploadChBtn").disabled = !$("u_comic_id").value;
+  }
+}
+
 async function handleUploadChapters() {
+  if (previewInFlight) {
+    $("uploadMsg").textContent = "Wait for the preview to finish.";
+    return;
+  }
   const comicId = $("u_comic_id").value;
   const files = $("cbzFiles").files;
   const meta = $("chaptersMeta").value.trim();
@@ -574,6 +753,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     $("uploadChBtn").disabled = !$("u_comic_id").value;
   });
   $("uploadChBtn").addEventListener("click", handleUploadChapters);
+  $("previewChBtn").addEventListener("click", handlePreviewChapters);
+  $("cbzFiles").addEventListener("change", () => {
+    clearPreviewResults();
+    $("previewChBtn").disabled = !$("cbzFiles").files.length;
+  });
+  window.addEventListener("pagehide", revokePreviewUrls);
   $("uploadCoverBtn").addEventListener("click", handleUploadCover);
   $("refreshUsers").addEventListener("click", loadUsers);
 

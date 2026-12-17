@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import { downloadB2Object } from './storage/b2.js';
-import { buildB2Prefix, DEFAULT_CBZ_LIMITS, ingestCbzFile, validateManifest } from './storage/cbzIngest.js';
+import { buildB2Prefix, DEFAULT_CBZ_LIMITS, detectPageOrderAnomalies, ingestCbzFile, inspectCbz, validateManifest } from './storage/cbzIngest.js';
 import { verifyB2Chapter } from './storage/b2Verify.js';
 import { registerEngagementRoutes } from './engagement.js';
 import {
@@ -83,23 +83,46 @@ const B2_UPLOAD_MAX_CONCURRENT = (() => {
   return Number.isInteger(parsed) ? Math.min(5, Math.max(1, parsed)) : 2;
 })();
 const chapterUploadsDir = path.join(os.tmpdir(), 'fantomixx-chapter-uploads');
+const chapterStagingStorage = multer.diskStorage({
+  destination(_req, _file, callback) {
+    fs.promises.mkdir(chapterUploadsDir, { recursive: true }).then(
+      () => callback(null, chapterUploadsDir),
+      (error) => callback(error)
+    );
+  },
+  filename(_req, _file, callback) {
+    callback(null, `${Date.now()}-${randomBytes(8).toString('hex')}.cbz`);
+  }
+});
 const chapterUpload = multer({
-  storage: multer.diskStorage({
-    destination(_req, _file, callback) {
-      fs.promises.mkdir(chapterUploadsDir, { recursive: true }).then(
-        () => callback(null, chapterUploadsDir),
-        (error) => callback(error)
-      );
-    },
-    filename(_req, _file, callback) {
-      callback(null, `${Date.now()}-${randomBytes(8).toString('hex')}.cbz`);
-    }
-  }),
+  storage: chapterStagingStorage,
   limits: {
     fileSize: B2_UPLOAD_ENABLED ? DEFAULT_CBZ_LIMITS.maxArchiveBytes : 1024 * 1024 * 200,
     files: 50
   }
 });
+// Single-file staging for the read-only ordering preview. Always capped at
+// the ingestion engine's archive limit, regardless of the upload gate.
+const chapterPreviewUpload = multer({
+  storage: chapterStagingStorage,
+  limits: {
+    fileSize: DEFAULT_CBZ_LIMITS.maxArchiveBytes,
+    files: 1
+  }
+});
+
+function chapterPreviewSingle(req, res, next) {
+  chapterPreviewUpload.single('chapter')(req, res, async (error) => {
+    if (!error) return next();
+    if (req.file?.path) {
+      await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
+    }
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: 'CBZ file exceeds the preview size limit', code: 'LimitExceeded' });
+    }
+    return next(error);
+  });
+}
 
 function chapterUploadArray(req, res, next) {
   chapterUpload.array('chapters', 50)(req, res, async (error) => {
@@ -1210,6 +1233,49 @@ async function uploadChapterFileToB2({ stagedPath, original, comicId, chapterId,
   }
 }
 
+// Read-only CBZ ordering preview for admins. Inspects one staged file with
+// the ingestion engine (no B2/PocketBase writes of any kind) and reports the
+// exact central-directory page sequence that a real upload would commit,
+// plus advisory anomaly warnings. Works regardless of the B2 upload gate.
+app.post('/api/admin/chapters/preview', requireAdmin, chapterPreviewSingle, async (req, res) => {
+  const stagedPath = req.file?.path || null;
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No chapter file uploaded', code: 'MissingFile' });
+    }
+    await fs.promises.chmod(stagedPath, 0o600).catch(() => {});
+    const inspection = await withB2UploadSlot(
+      () => inspectCbz(stagedPath, { limits: DEFAULT_CBZ_LIMITS })
+    );
+    const warnings = detectPageOrderAnomalies(inspection.pages);
+    return res.json({
+      ok: true,
+      canonicalOrder: 'zip-central-directory',
+      archive: inspection.archive,
+      pages: inspection.pages,
+      warnings
+    });
+  } catch (error) {
+    const code = safeUploadErrorCode(error);
+    if (code === 'LimitExceeded') {
+      return res.status(413).json({ error: 'CBZ file exceeds the preview size or resource limits', code });
+    }
+    const knownInspectionCodes = [
+      'InvalidArchive', 'UnsafeEntryPath', 'DuplicateEntry', 'EncryptedEntry',
+      'UnsupportedCompression', 'UnsupportedImage', 'ImageValidationFailed'
+    ];
+    if (knownInspectionCodes.includes(code)) {
+      return res.status(400).json({ error: 'CBZ inspection failed', code });
+    }
+    console.error('CBZ preview failed:', code);
+    return res.status(500).json({ error: 'CBZ inspection failed' });
+  } finally {
+    if (stagedPath) {
+      await fs.promises.rm(stagedPath, { force: true }).catch(() => {});
+    }
+  }
+});
+
 // Batch upload chapters (CBZ). Files are staged on disk and processed one
 // at a time; each staged file is removed after its processing finishes or
 // fails. With B2_UPLOAD_ENABLED unset/false this is the legacy PocketBase
@@ -1631,9 +1697,27 @@ app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
   });
 });
 
-// --- ADMIN PAGE ROUTE ---
-app.get('/admin', requireAdmin, (req, res) => {
-  res.sendFile(path.join(__dirname, '../admin', 'admin.html'));
+// --- ADMIN PAGE ROUTES ---
+// Admin 2.0 handover: /admin, /admin/ and /admin/dashboard serve the new
+// shell dashboard; the legacy single-page admin remains at /admin/legacy
+// as a temporary fallback.
+app.get(['/admin', '/admin/', '/admin/dashboard', '/admin/comics', '/admin/comic-form', '/admin/chapters', '/admin/users', '/admin/legacy'], requireAdmin, (req, res) => {
+  if (req.path === '/admin/legacy') {
+    return res.sendFile(path.join(__dirname, '../admin', 'admin.html'));
+  }
+  if (req.path === '/admin/comics') {
+    return res.sendFile(path.join(__dirname, '../admin', 'comics.html'));
+  }
+  if (req.path === '/admin/comic-form') {
+    return res.sendFile(path.join(__dirname, '../admin', 'comic-form.html'));
+  }
+  if (req.path === '/admin/chapters') {
+    return res.sendFile(path.join(__dirname, '../admin', 'chapters.html'));
+  }
+  if (req.path === '/admin/users') {
+    return res.sendFile(path.join(__dirname, '../admin', 'users.html'));
+  }
+  return res.sendFile(path.join(__dirname, '../admin', 'dashboard.html'));
 });
 
 // --- ADMIN LOGIN PAGE ROUTE ---

@@ -22,7 +22,19 @@ async function submitLogin() {
       return;
     }
 
-    window.location.href = "/admin";
+    const requested = new URLSearchParams(window.location.search).get("next");
+    let destination = "/admin";
+    if (requested && requested.startsWith("/") && !requested.startsWith("//") && !requested.includes("\\")) {
+      try {
+        const url = new URL(requested, window.location.origin);
+        if (url.origin === window.location.origin) {
+          destination = `${url.pathname}${url.search}${url.hash}`;
+        }
+      } catch {
+        // Keep the safe default destination.
+      }
+    }
+    window.location.href = destination;
   } catch (e) {
     error.textContent = "Login error - please try again";
     console.error("Login error:", e);

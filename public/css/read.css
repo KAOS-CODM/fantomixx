@@ -193,6 +193,23 @@
   background: #09080a !important;
 }
 
+.reader-page-indicator {
+  color: #d3cad6;
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.reader-control:focus-visible,
+.reader-select:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+
+.chapter-image.last-read {
+  outline: 2px solid var(--crimson);
+  outline-offset: -2px;
+}
+
 .reader-status {
   margin: 1rem;
   padding: 1rem;

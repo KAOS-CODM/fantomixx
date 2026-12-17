@@ -202,9 +202,12 @@
           </div>
         </div>
         <div class="admin-form-actions">
+          <button id="previewChBtn" class="button button--quiet" type="button" disabled>Preview order</button>
           <button id="uploadChBtn" class="button" type="button">Upload chapters</button>
           <span id="uploadMsg" class="admin-message" role="status"></span>
+          <span id="previewMsg" class="admin-message" role="status"></span>
         </div>
+        <div id="previewResults" class="preview-results" aria-live="off"></div>
         <pre id="uploadResults" class="upload-results" aria-live="polite"></pre>
       </section>
     </main>
@@ -221,6 +224,7 @@
       </div>
     </div>
 
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script type="module" src="/admin-assets/admin.js"></script>
   </body>
 </html>

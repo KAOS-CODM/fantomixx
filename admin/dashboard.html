@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Dashboard — Fantomixx Admin</title>
+    <link rel="stylesheet" href="/admin-assets/admin-shell.css">
+  </head>
+  <body class="admin-shell-page" data-admin-shell data-active-nav="dashboard">
+    <aside class="admin-sidebar" data-admin-sidebar aria-label="Admin navigation">
+      <a class="admin-brand" href="/index">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+
+      <nav class="admin-nav" aria-label="Workspace">
+        <p class="admin-nav-group-label">Library</p>
+        <a class="admin-nav-link" data-nav-key="dashboard" href="/admin/">Dashboard</a>
+        <a class="admin-nav-link" data-nav-key="comics" href="/admin/comics">Comics</a>
+        <a class="admin-nav-link" data-nav-key="chapters" href="/admin/chapters">Chapters</a>
+
+        <p class="admin-nav-group-label">People</p>
+        <a class="admin-nav-link" data-nav-key="users" href="/admin/users">Users</a>
+      </nav>
+
+      <div class="admin-sidebar-footer">
+        <span class="admin-identity" data-admin-identity>Administrator</span>
+        <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+      </div>
+    </aside>
+    <button class="admin-drawer-backdrop" type="button" data-admin-drawer-backdrop aria-label="Close navigation" hidden></button>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <button class="button button--quiet admin-menu-toggle" type="button" data-admin-menu-toggle aria-expanded="false" aria-controls="admin-sidebar">Menu</button>
+        <span class="admin-topbar-title">Dashboard</span>
+        <div class="admin-topbar-actions">
+          <a class="button button--quiet" href="/comic">View public library</a>
+          <span class="admin-identity" data-admin-identity>Administrator</span>
+          <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <p class="eyebrow">Manage your catalog</p>
+        <h1>Content workspace</h1>
+        <p class="admin-intro-text">Library overview and shortcuts. Comics, chapters, and user management all live here now; the original legacy admin remains available at /admin/legacy as a fallback.</p>
+
+        <section class="dashboard-panel" aria-labelledby="dashboard-summary-heading">
+          <h2 id="dashboard-summary-heading">Library summary</h2>
+          <p id="dashboardStatus" class="admin-message" role="status">Loading library…</p>
+          <ul id="dashboardRecent" class="dashboard-recent"></ul>
+        </section>
+
+        <section aria-labelledby="quick-links-heading">
+          <h2 id="quick-links-heading" class="eyebrow" style="margin-top:1.75rem">Quick links</h2>
+          <div class="quick-grid">
+            <a class="quick-card" href="/admin/comics">
+              <h3>Comics</h3>
+              <p>Browse the library, create and edit comics, and manage covers.</p>
+            </a>
+            <a class="quick-card" href="/admin/chapters">
+              <h3>Chapters</h3>
+              <p>Upload CBZ chapters, preview page order, and manage chapter storage.</p>
+            </a>
+            <a class="quick-card" href="/admin/users">
+              <h3>Users</h3>
+              <p>Search accounts and manage administrator roles.</p>
+            </a>
+            <a class="quick-card" href="/admin/legacy">
+              <h3>Legacy admin</h3>
+              <p>Fallback: the original single-page admin with all current tools.</p>
+            </a>
+            <a class="quick-card" href="/comic">
+              <h3>Public library</h3>
+              <p>See the catalog as readers do.</p>
+            </a>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/admin-assets/admin-shell.js"></script>
+    <script type="module" src="/admin-assets/dashboard.js"></script>
+  </body>
+</html>

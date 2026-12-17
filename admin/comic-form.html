@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#100e12">
+    <title>Comic — Fantomixx Admin</title>
+    <link rel="stylesheet" href="/admin-assets/admin-shell.css">
+  </head>
+  <body class="admin-shell-page" data-admin-shell data-active-nav="comics">
+    <aside class="admin-sidebar" data-admin-sidebar aria-label="Admin navigation">
+      <a class="admin-brand" href="/admin/">
+        <img src="/images/logo.webp" alt="">
+        <span><small>Fantomixx</small>Content workspace</span>
+      </a>
+      <nav class="admin-nav" aria-label="Workspace">
+        <p class="admin-nav-group-label">Library</p>
+        <a class="admin-nav-link" data-nav-key="dashboard" href="/admin/">Dashboard</a>
+        <a class="admin-nav-link" data-nav-key="comics" href="/admin/comics">Comics</a>
+        <a class="admin-nav-link" data-nav-key="chapters" href="/admin/chapters">Chapters</a>
+        <p class="admin-nav-group-label">People</p>
+        <a class="admin-nav-link" data-nav-key="users" href="/admin/users">Users</a>
+      </nav>
+      <div class="admin-sidebar-footer">
+        <span class="admin-identity" data-admin-identity>Administrator</span>
+        <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+      </div>
+    </aside>
+    <button class="admin-drawer-backdrop" type="button" data-admin-drawer-backdrop aria-label="Close navigation" hidden></button>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <button class="button button--quiet admin-menu-toggle" type="button" data-admin-menu-toggle aria-expanded="false" aria-controls="admin-sidebar">Menu</button>
+        <span class="admin-topbar-title">Comics</span>
+        <div class="admin-topbar-actions">
+          <a class="button button--quiet" href="/comic">View public library</a>
+          <span class="admin-identity" data-admin-identity>Administrator</span>
+          <button class="button button--quiet" type="button" data-admin-logout>Log out</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <p class="eyebrow">Catalog entry</p>
+        <h1 id="comicFormTitle">New comic</h1>
+        <p id="comicFormSubtitle" class="admin-intro-text">Fill in the details below. Leave the comic ID blank to create a new record.</p>
+        <p><a class="admin-inline-link" href="/admin/comics">← Back to comics</a></p>
+
+        <div class="admin-import">
+          <div>
+            <label for="xmlFile">Load metadata from XML</label>
+            <input id="xmlFile" type="file" accept=".xml">
+          </div>
+          <div class="admin-inline-actions">
+            <button id="uploadXmlBtn" class="button button--quiet" type="button">Load XML</button>
+            <button id="downloadXmlTemplate" class="button button--quiet" type="button">Download template</button>
+          </div>
+          <span id="xmlMsg" class="admin-message" role="status"></span>
+        </div>
+
+        <form id="comicForm" novalidate>
+          <div class="admin-form-grid">
+            <div class="field">
+              <label for="c_id">Comic ID <span>(leave blank to create)</span></label>
+              <input id="c_id" type="text" placeholder="Existing record ID">
+            </div>
+            <div class="field">
+              <label for="c_title">Title</label>
+              <input id="c_title" type="text" placeholder="Comic title">
+            </div>
+            <div class="field">
+              <label for="c_status">Publication status</label>
+              <input id="c_status" type="text" placeholder="Ongoing or completed">
+            </div>
+            <div class="field">
+              <label for="c_author">Author</label>
+              <input id="c_author" type="text" placeholder="Author name">
+            </div>
+            <div class="field">
+              <label for="c_penciller">Artist</label>
+              <input id="c_penciller" type="text" placeholder="Artist name">
+            </div>
+            <div class="field">
+              <label for="c_source">Source</label>
+              <input id="c_source" type="text" placeholder="Source or publisher">
+            </div>
+            <div class="field field--wide">
+              <label for="c_genre">Genres <span>(separate with commas)</span></label>
+              <input id="c_genre" type="text" placeholder="Action, fantasy">
+            </div>
+            <div class="field field--wide">
+              <label for="c_description">Synopsis</label>
+              <textarea id="c_description" placeholder="A short overview of the comic"></textarea>
+            </div>
+            <div class="field field--wide">
+              <label for="c_shortdescription">Short description</label>
+              <textarea id="c_shortdescription" placeholder="A concise summary"></textarea>
+            </div>
+          </div>
+
+          <div class="admin-form-actions">
+            <button id="saveComic" class="button" type="submit">Save details</button>
+            <span id="comicMsg" class="admin-message" role="status"></span>
+          </div>
+        </form>
+
+        <div class="admin-cover-upload">
+          <img id="coverPreview" class="cover-preview" alt="Current cover" hidden>
+          <div class="field">
+            <label for="coverFile">Cover image</label>
+            <input id="coverFile" type="file" accept=".jpg,.jpeg,.png,.webp">
+          </div>
+          <button id="uploadCoverBtn" class="button button--quiet" type="button" disabled>Upload cover</button>
+          <span id="coverMsg" class="admin-message" role="status"></span>
+        </div>
+      </main>
+    </div>
+
+    <script src="/admin-assets/admin-shell.js"></script>
+    <script type="module" src="/admin-assets/comic-form.js"></script>
+  </body>
+</html>

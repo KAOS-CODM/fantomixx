@@ -689,6 +689,196 @@ export async function inspectCbz(filePath, options = {}) {
   }
 }
 
+// --- Page-order anomaly detection (advisory only) -----------------------------
+// Pure analysis over inspectCbz() page records. Central-directory order is
+// canonical and is never modified here; these warnings only describe how
+// the archive's filenames/dimensions relate to that order.
+const ANOMALY_EXAMPLE_LIMIT = 5;
+
+function normalizedNumericKey(run) {
+  return run.replace(/^0+(?=\d)/, '');
+}
+
+function compareNumericKeys(a, b) {
+  if (a.length !== b.length) return a.length - b.length;
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+export function detectPageOrderAnomalies(pages) {
+  if (!Array.isArray(pages)) {
+    throw new TypeError('pages must be an array.');
+  }
+  const analyzed = pages.map((page, position) => {
+    const sourceName = typeof page?.sourceName === 'string' ? page.sourceName : '';
+    const basename = sourceName.slice(sourceName.lastIndexOf('/') + 1);
+    const runs = [...basename.matchAll(/\d+/g)].map((match) => normalizedNumericKey(match[0]));
+    return {
+      position,
+      index: Number.isInteger(page?.index) ? page.index : position,
+      sourceName,
+      format: typeof page?.format === 'string' ? page.format : null,
+      width: Number.isFinite(page?.width) ? page.width : null,
+      height: Number.isFinite(page?.height) ? page.height : null,
+      runs,
+      trailing: runs.length ? runs[runs.length - 1] : null,
+      first: runs.length ? runs[0] : null,
+      nested: sourceName.includes('/')
+    };
+  });
+
+  const warnings = [];
+  const pushExamples = (list, entry) => {
+    if (list.length < ANOMALY_EXAMPLE_LIMIT) list.push(entry);
+  };
+  const exampleOf = (item) => ({ index: item.index, sourceName: item.sourceName });
+
+  // Numeric inversions between adjacent pages (trailing numbers only).
+  let inversionCount = 0;
+  let firstInversion = null;
+  const inversionExamples = [];
+  for (let i = 0; i + 1 < analyzed.length; i += 1) {
+    const a = analyzed[i];
+    const b = analyzed[i + 1];
+    if (a.trailing === null || b.trailing === null) continue;
+    if (compareNumericKeys(a.trailing, b.trailing) > 0) {
+      inversionCount += 1;
+      if (!firstInversion) firstInversion = { a, b };
+      pushExamples(inversionExamples, exampleOf(a));
+    }
+  }
+  if (inversionCount > 0) {
+    warnings.push({
+      code: 'NUMERIC_INVERSION',
+      severity: 'warning',
+      message: `Numeric sequence decreases between pages ${firstInversion.a.index + 1} and ${firstInversion.b.index + 1}.`,
+      count: inversionCount,
+      examples: inversionExamples
+    });
+  }
+
+  // Duplicate numeric identifiers (trailing and first, reported separately).
+  for (const [code, label, keyOf] of [
+    ['DUPLICATE_TRAILING_NUMBER', 'trailing', (item) => item.trailing],
+    ['DUPLICATE_FIRST_NUMBER', 'leading', (item) => item.first]
+  ]) {
+    const groups = new Map();
+    for (const item of analyzed) {
+      const key = keyOf(item);
+      if (key === null) continue;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    const duplicateGroups = [...groups.entries()]
+      .filter(([, members]) => members.length > 1)
+      .sort(([keyA, membersA], [keyB, membersB]) =>
+        compareNumericKeys(keyA, keyB) || (membersA[0].index - membersB[0].index));
+    if (duplicateGroups.length) {
+      const examples = [];
+      for (const [, members] of duplicateGroups) {
+        for (const repeated of members.slice(1)) pushExamples(examples, exampleOf(repeated));
+      }
+      warnings.push({
+        code,
+        severity: 'warning',
+        message: `Repeated ${label} page number detected.`,
+        count: duplicateGroups.length,
+        examples
+      });
+    }
+  }
+
+  const nested = analyzed.filter((item) => item.nested);
+  if (nested.length) {
+    const examples = [];
+    nested.forEach((item) => pushExamples(examples, exampleOf(item)));
+    warnings.push({
+      code: 'NESTED_DIRECTORY',
+      severity: 'warning',
+      message: 'Pages are stored in nested folders.',
+      count: nested.length,
+      examples
+    });
+  }
+
+  const formats = [...new Set(analyzed.map((item) => item.format).filter(Boolean))].sort();
+  if (formats.length > 1) {
+    const examples = [];
+    for (const format of formats) {
+      const first = analyzed.find((item) => item.format === format);
+      if (first) pushExamples(examples, exampleOf(first));
+    }
+    warnings.push({
+      code: 'MIXED_FORMATS',
+      severity: 'warning',
+      message: `Multiple image formats detected (${formats.join(', ')}).`,
+      count: formats.length,
+      examples
+    });
+  }
+
+  const noNumeric = analyzed.filter((item) => item.runs.length === 0);
+  if (noNumeric.length) {
+    const examples = [];
+    noNumeric.forEach((item) => pushExamples(examples, exampleOf(item)));
+    warnings.push({
+      code: 'NO_NUMERIC_IDENTIFIER',
+      severity: 'warning',
+      message: 'Some filenames have no numeric identifier.',
+      count: noNumeric.length,
+      examples
+    });
+  }
+
+  const multipleRuns = analyzed.filter((item) => item.runs.length > 1);
+  if (multipleRuns.length) {
+    const examples = [];
+    multipleRuns.forEach((item) => pushExamples(examples, exampleOf(item)));
+    warnings.push({
+      code: 'MULTIPLE_NUMERIC_RUNS',
+      severity: 'warning',
+      message: 'Some filenames have ambiguous numbering with multiple numbers.',
+      count: multipleRuns.length,
+      examples
+    });
+  }
+
+  let portrait = 0;
+  let landscape = 0;
+  const extreme = [];
+  for (const item of analyzed) {
+    if (!item.width || !item.height) continue;
+    if (item.height > item.width) portrait += 1;
+    else if (item.width > item.height) landscape += 1;
+    const ratio = Math.max(item.width, item.height) / Math.min(item.width, item.height);
+    if (ratio > 8) extreme.push(item);
+  }
+  if (portrait > 0 && landscape > 0) {
+    const examples = [];
+    pushExamples(examples, exampleOf(analyzed.find((item) => item.width && item.height && item.width > item.height)));
+    warnings.push({
+      code: 'MIXED_ORIENTATION',
+      severity: 'info',
+      message: 'Mixed portrait and landscape pages detected.',
+      count: Math.min(portrait, landscape),
+      examples
+    });
+  }
+  if (extreme.length) {
+    const examples = [];
+    extreme.forEach((item) => pushExamples(examples, exampleOf(item)));
+    warnings.push({
+      code: 'EXTREME_ASPECT_RATIO',
+      severity: 'info',
+      message: 'Some pages have an extreme aspect ratio.',
+      count: extreme.length,
+      examples
+    });
+  }
+
+  return warnings;
+}
+
 // --- Manifest ---------------------------------------------------------------
 
 function pageObjectKey(prefix, page) {
