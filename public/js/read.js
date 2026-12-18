@@ -55,6 +55,17 @@ document.addEventListener("DOMContentLoaded", () => {
       const AUTO_NAV_KEY = "autoNavEnabled";
       autoNavToggle.checked = localStorage.getItem(AUTO_NAV_KEY) === "true";
 
+      // --- Reading modes -----------------------------------------------------
+      // `readerMode` is an independent preference: it never touches the
+      // chapter progress keys. Spreads are an optional paged-mode enhancement.
+      const MODE_STORAGE_KEY = "readerMode";
+      const SPREAD_STORAGE_KEY = "readerSpread";
+      const READING_MODES = ["strip", "paged-LTR", "paged-RTL"];
+      const savedReadingMode = localStorage.getItem(MODE_STORAGE_KEY);
+      let readingMode = READING_MODES.includes(savedReadingMode) ? savedReadingMode : "strip";
+      let spreadEnabled = localStorage.getItem(SPREAD_STORAGE_KEY) === "true";
+      const isPagedMode = () => readingMode !== "strip";
+
       autoNavToggle.addEventListener("change", () => {
         localStorage.setItem(AUTO_NAV_KEY, autoNavToggle.checked);
       });
@@ -92,6 +103,40 @@ document.addEventListener("DOMContentLoaded", () => {
       pageIndicator.className = "reader-page-indicator";
       pageIndicator.setAttribute("aria-live", "off");
       pageIndicator.hidden = true;
+
+      // Page changes are announced deliberately (paged modes only), never on
+      // every scroll-driven update.
+      const pageAnnouncer = document.createElement("span");
+      pageAnnouncer.className = "reader-visually-hidden";
+      pageAnnouncer.setAttribute("role", "status");
+      pageAnnouncer.setAttribute("aria-live", "polite");
+
+      const modeSelect = document.createElement("select");
+      modeSelect.className = "reader-select reader-mode-select";
+      modeSelect.id = "reader-mode";
+      modeSelect.setAttribute("aria-label", "Reading mode");
+      [
+        ["strip", "Strip"],
+        ["paged-LTR", "Paged · LTR"],
+        ["paged-RTL", "Paged · RTL"]
+      ].forEach(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        if (value === readingMode) option.selected = true;
+        modeSelect.appendChild(option);
+      });
+      modeSelect.addEventListener("change", () => setReadingMode(modeSelect.value));
+
+      const spreadToggleWrapper = document.createElement("label");
+      spreadToggleWrapper.className = "reader-spread-toggle";
+      spreadToggleWrapper.hidden = readingMode === "strip";
+      const spreadToggle = document.createElement("input");
+      spreadToggle.type = "checkbox";
+      spreadToggle.checked = spreadEnabled;
+      spreadToggle.setAttribute("aria-label", "Show two-page spreads when pages are landscape");
+      spreadToggle.addEventListener("change", () => setSpreadEnabled(spreadToggle.checked));
+      spreadToggleWrapper.append(spreadToggle, document.createTextNode("Spread"));
 
       chapters.forEach(ch => {
         const option = document.createElement("option");
@@ -143,7 +188,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
 
-      controls.append(backLink, previousLink, pageIndicator, chapterSelect, nextLink, fullscreenButton, toggleWrapper);
+      controls.append(
+        backLink, previousLink, pageIndicator, chapterSelect, modeSelect,
+        nextLink, fullscreenButton, toggleWrapper, spreadToggleWrapper, pageAnnouncer
+      );
       header.append(readerTitle, controls);
       readerContainer.replaceChildren(header);
 
@@ -159,7 +207,56 @@ document.addEventListener("DOMContentLoaded", () => {
       progress.append(progressBar);
       readerContainer.append(progress);
 
+      // Paged-mode chrome: visible prev/next controls plus unobtrusive side
+      // tap zones. Zones sit below the header in stacking order so they can
+      // never swallow clicks meant for controls.
+      const pageNav = document.createElement("div");
+      pageNav.className = "reader-page-nav";
+      pageNav.hidden = true;
+      const pagePrevButton = document.createElement("button");
+      pagePrevButton.type = "button";
+      pagePrevButton.className = "reader-control reader-page-nav__button";
+      pagePrevButton.setAttribute("aria-label", "Previous page");
+      const pageNextButton = document.createElement("button");
+      pageNextButton.type = "button";
+      pageNextButton.className = "reader-control reader-page-nav__button";
+      pageNextButton.setAttribute("aria-label", "Next page");
+      pagePrevButton.addEventListener("click", () => navigatePage(-1));
+      pageNextButton.addEventListener("click", () => navigatePage(1));
+      const segmentStatus = document.createElement("span");
+      segmentStatus.className = "reader-segment-status";
+      segmentStatus.hidden = true;
+      segmentStatus.setAttribute("aria-hidden", "true");
+      pageNav.append(pagePrevButton, segmentStatus, pageNextButton);
+
+      const tapZones = document.createElement("div");
+      tapZones.className = "reader-page-zones";
+      tapZones.hidden = true;
+      const tapZone = (side) => {
+        const zone = document.createElement("button");
+        zone.type = "button";
+        zone.className = `reader-tap-zone reader-tap-zone--${side}`;
+        zone.tabIndex = -1;
+        zone.setAttribute("aria-hidden", "true");
+        zone.addEventListener("click", () => {
+          navigatePage(zone.dataset.action === "next" ? 1 : -1);
+        });
+        return zone;
+      };
+      const leftZone = tapZone("left");
+      const rightZone = tapZone("right");
+      tapZones.append(leftZone, rightZone);
+
+      readerContainer.tabIndex = -1;
+      readerContainer.append(tapZones, pageNav);
+
       const updateReadingProgress = () => {
+        if (isPagedMode() && progressState.totalPages) {
+          const percent = Math.min(100, Math.round(((progressState.currentIndex + 1) / progressState.totalPages) * 100));
+          progressBar.style.width = `${percent}%`;
+          progress.setAttribute("aria-valuenow", String(percent));
+          return;
+        }
         const scrollable = document.documentElement.scrollHeight - window.innerHeight;
         const percent = scrollable > 0 ? Math.min(100, Math.round((window.scrollY / scrollable) * 100)) : 0;
         progressBar.style.width = `${percent}%`;
@@ -187,9 +284,31 @@ document.addEventListener("DOMContentLoaded", () => {
         timer: null
       };
 
+      // Manifest metadata (B2) for spread suitability; legacy pages fall back
+      // to the natural dimensions of their loaded images.
+      let chapterPagesMeta = [];
+      // Set by each rendering branch so paged navigation can ask for a page
+      // through the existing R3 cache/JSZip pipeline instead of bypassing it.
+      let requestPageRender = null;
+
+      // R6: tall-image segmentation is presentation-only. The canonical page
+      // index never changes; segment positions are temporary in-memory state
+      // keyed by that canonical index.
+      const SEGMENT_MIN_SCREENFULS = 2.5;
+      const segmentPositions = new Map(); // canonical page index -> segment index
+      let activeSegment = null; // { index, count, segmentHeight, displayHeight }
+
       function updatePageIndicator(pageIndex) {
         if (!pageIndicator || !progressState.totalPages) return;
-        pageIndicator.textContent = `Page ${pageIndex + 1} / ${progressState.totalPages}`;
+        const index = Math.max(0, Math.min(progressState.totalPages - 1, Number(pageIndex) || 0));
+        const partner = spreadPartnerFor(index);
+        if (partner !== null) {
+          const first = Math.min(index, partner) + 1;
+          const last = Math.max(index, partner) + 1;
+          pageIndicator.textContent = `Pages ${first}–${last} / ${progressState.totalPages}`;
+        } else {
+          pageIndicator.textContent = `Page ${index + 1} / ${progressState.totalPages}`;
+        }
         pageIndicator.hidden = false;
       }
 
@@ -216,7 +335,11 @@ document.addEventListener("DOMContentLoaded", () => {
           const rect = typeof img.getBoundingClientRect === "function" ? img.getBoundingClientRect() : null;
           if (rect && rect.height > 0) {
             if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
-            const distance = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
+            // A tall page can span many viewports, so its geometric centre is
+            // far away even while it fills the screen. Prefer the page that
+            // actually contains the viewport centre; only then use distance.
+            const coversCenter = rect.top <= viewportCenter && rect.bottom >= viewportCenter;
+            const distance = coversCenter ? 0 : Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
             const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
             const ratio = Math.max(0, Math.min(1, visible / rect.height));
             if (distance < bestDistance || (distance === bestDistance && ratio > bestRatio)) {
@@ -233,8 +356,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       function saveProgressNow() {
-        progressState.currentIndex = computeCurrentPageIndex();
-        localStorage.setItem(scrollKey, window.scrollY);
+        // In paged modes the active page is explicit; deriving it from the
+        // viewport would be wrong because non-active pages are hidden. The
+        // stored value stays the canonical manifest index.
+        if (!isPagedMode()) {
+          progressState.currentIndex = computeCurrentPageIndex();
+          localStorage.setItem(scrollKey, window.scrollY);
+        }
         localStorage.setItem(progressKey, progressState.currentIndex);
         localStorage.setItem(comicProgressKey, JSON.stringify({
           chapterId: chapter.id,
@@ -248,6 +376,344 @@ document.addEventListener("DOMContentLoaded", () => {
       function scheduleProgressSave() {
         clearTimeout(progressState.timer);
         progressState.timer = setTimeout(saveProgressNow, 200);
+      }
+
+      // --- Paged reading modes ----------------------------------------------
+      function pageSlots() {
+        return [...document.querySelectorAll(".reader-page-slot")];
+      }
+
+      function pageDimensions(index) {
+        const meta = chapterPagesMeta[index];
+        if (meta && Number(meta.width) > 0 && Number(meta.height) > 0) {
+          return { width: Number(meta.width), height: Number(meta.height) };
+        }
+        const img = pageSlots()[index]?.querySelector?.(".chapter-image");
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          return { width: img.naturalWidth, height: img.naturalHeight };
+        }
+        return null;
+      }
+
+      // Deterministic pairing anchored at the start of the chapter: the first
+      // page is always alone (cover convention), then [1,2], [3,4], ... Only
+      // pairs where both pages are landscape are eligible. Pairing never
+      // reorders or renumbers manifest entries; the active page remains the
+      // exact canonical index the reader is on.
+      function spreadRangeFor(index) {
+        if (!spreadEnabled || !isPagedMode()) return null;
+        if (!Number.isInteger(index) || index <= 0 || index >= progressState.totalPages) return null;
+        const start = index % 2 === 1 ? index : index - 1;
+        const end = start + 1;
+        if (end >= progressState.totalPages) return null;
+        const first = pageDimensions(start);
+        const second = pageDimensions(end);
+        if (!first || !second) return null;
+        const landscape = (dims) => dims.width > dims.height;
+        if (!landscape(first) || !landscape(second)) return null;
+        // A page that needs segmented presentation must never share a spread.
+        if (pageNeedsSegmentation(start) || pageNeedsSegmentation(end)) return null;
+        return { start, end };
+      }
+
+      function spreadPartnerFor(index) {
+        const range = spreadRangeFor(index);
+        if (!range) return null;
+        return range.start === index ? range.end : range.start;
+      }
+
+      // --- Tall-image presentation (R6) ------------------------------------
+      // A very tall image is shown through viewport-sized segments of the
+      // same <img> element and the same R3 Blob URL. Nothing is regenerated,
+      // re-fetched, or renumbered.
+      function getStageMetrics() {
+        const slot = pageSlots()[progressState.currentIndex] || pageSlots()[0];
+        const rect = typeof slot?.getBoundingClientRect === "function" ? slot.getBoundingClientRect() : null;
+        const rawWidth = rect && rect.width > 0 ? rect.width : (window.innerWidth || 1024);
+        const rawHeight = rect && rect.height > 0
+          ? rect.height
+          : Math.max(260, (window.innerHeight || 768) - 260);
+        return {
+          width: Math.max(120, rawWidth - 8),
+          height: Math.max(200, rawHeight - 8)
+        };
+      }
+
+      function computeSegmentPlan(index) {
+        if (!isPagedMode()) return null;
+        const dims = pageDimensions(index);
+        if (!dims) return null;
+        const stage = getStageMetrics();
+        const displayWidth = Math.min(stage.width, dims.width);
+        const displayHeight = dims.height * (displayWidth / dims.width);
+        if (!(displayHeight >= stage.height * SEGMENT_MIN_SCREENFULS)) return null;
+        return {
+          displayWidth,
+          displayHeight,
+          segmentHeight: stage.height,
+          count: Math.max(2, Math.ceil(displayHeight / stage.height))
+        };
+      }
+
+      function pageNeedsSegmentation(index) {
+        return computeSegmentPlan(index) !== null;
+      }
+
+      function resetSegmentPresentation(slot, img) {
+        if (!slot) return;
+        slot.classList.remove("is-segmented");
+        const image = img || slot.querySelector?.(".chapter-image");
+        if (image?.style) {
+          image.style.width = "100%";
+          image.style.maxWidth = "";
+          image.style.maxHeight = "";
+          image.style.transform = "";
+        }
+      }
+
+      function applySegmentPresentation(index, entry = null) {
+        activeSegment = null;
+        const slot = pageSlots()[index];
+        if (!slot) return null;
+        const img = slot.querySelector?.(".chapter-image");
+        const plan = computeSegmentPlan(index);
+        if (!plan || !img) {
+          resetSegmentPresentation(slot, img);
+          return null;
+        }
+        let segment = segmentPositions.get(index);
+        if (entry === "last") segment = plan.count - 1;
+        else if (entry === "first" || !Number.isInteger(segment)) segment = 0;
+        segment = Math.max(0, Math.min(plan.count - 1, segment));
+        segmentPositions.set(index, segment);
+
+        const offset = Math.min(segment * plan.segmentHeight, plan.displayHeight - plan.segmentHeight);
+        slot.classList.add("is-segmented");
+        img.style.width = `${Math.round(plan.displayWidth)}px`;
+        img.style.maxWidth = "none";
+        img.style.maxHeight = "none";
+        img.style.transform = `translateY(${-Math.round(offset)}px)`;
+        activeSegment = {
+          index: segment,
+          count: plan.count,
+          segmentHeight: plan.segmentHeight,
+          displayHeight: plan.displayHeight
+        };
+        return activeSegment;
+      }
+
+      function updateSegmentStatus() {
+        if (!segmentStatus) return;
+        if (activeSegment && activeSegment.count > 1) {
+          segmentStatus.hidden = false;
+          segmentStatus.textContent = `Segment ${activeSegment.index + 1} / ${activeSegment.count}`;
+        } else {
+          segmentStatus.hidden = true;
+          segmentStatus.textContent = "";
+        }
+      }
+
+      function refreshSpreadLayout() {
+        if (isPagedMode() && progressState.totalPages) {
+          renderPagedPage(progressState.currentIndex);
+        }
+      }
+
+      // Viewport changes alter how many segments a tall page needs; keep the
+      // canonical page and clamp the remembered segment.
+      let segmentResizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(segmentResizeTimer);
+        segmentResizeTimer = setTimeout(() => {
+          if (isPagedMode() && progressState.totalPages) {
+            renderPagedPage(progressState.currentIndex);
+          }
+        }, 150);
+      });
+
+      function updateZoneLabels() {
+        const rtl = readingMode === "paged-RTL";
+        leftZone.dataset.action = rtl ? "next" : "prev";
+        rightZone.dataset.action = rtl ? "prev" : "next";
+        leftZone.setAttribute("aria-label", rtl ? "Next page" : "Previous page");
+        rightZone.setAttribute("aria-label", rtl ? "Previous page" : "Next page");
+      }
+
+      function updateNavButtonLabels() {
+        const rtl = readingMode === "paged-RTL";
+        pagePrevButton.textContent = rtl ? "Prev ›" : "‹ Prev";
+        pageNextButton.textContent = rtl ? "‹ Next" : "Next ›";
+        pagePrevButton.setAttribute("aria-label", "Previous page");
+        pageNextButton.setAttribute("aria-label", "Next page");
+        pageNav.classList.toggle("reader-page-nav--rtl", rtl);
+      }
+
+      function announcePage(index, partner) {
+        if (!pageAnnouncer) return;
+        const base = partner !== null && partner !== undefined
+          ? `Pages ${Math.min(index, partner) + 1} and ${Math.max(index, partner) + 1} of ${progressState.totalPages}`
+          : `Page ${index + 1} of ${progressState.totalPages}`;
+        pageAnnouncer.textContent = activeSegment && activeSegment.count > 1
+          ? `${base}, segment ${activeSegment.index + 1} of ${activeSegment.count}`
+          : base;
+      }
+
+      function announceSegment(index) {
+        if (!pageAnnouncer || !activeSegment) return;
+        pageAnnouncer.textContent = `Page ${index + 1} of ${progressState.totalPages}, segment ${activeSegment.index + 1} of ${activeSegment.count}`;
+      }
+
+      function updatePageNavState(index) {
+        const range = spreadRangeFor(index);
+        const start = range ? range.start : index;
+        const end = range ? range.end : index;
+        const atFirstSegment = !activeSegment || activeSegment.index <= 0;
+        const atLastSegment = !activeSegment || activeSegment.index >= activeSegment.count - 1;
+        pagePrevButton.disabled = start <= 0 && atFirstSegment;
+        pageNextButton.disabled = end >= progressState.totalPages - 1 && atLastSegment;
+        pagePrevButton.setAttribute("aria-disabled", String(pagePrevButton.disabled));
+        pageNextButton.setAttribute("aria-disabled", String(pageNextButton.disabled));
+      }
+
+      function applyModeChrome() {
+        const paged = isPagedMode();
+        readerContainer.classList.toggle("reader-paged", paged);
+        document.body.classList.toggle("reader-paged-active", paged);
+        document.documentElement.classList.toggle("reader-paged-active", paged);
+        readerContainer.dataset.readerDirection = readingMode === "paged-RTL" ? "rtl" : "ltr";
+        pageNav.hidden = !paged;
+        tapZones.hidden = !paged;
+        spreadToggleWrapper.hidden = !paged;
+        updateZoneLabels();
+        updateNavButtonLabels();
+      }
+
+      function renderPagedPage(index, options = {}) {
+        if (!progressState.totalPages) return;
+        const clamped = Math.max(0, Math.min(progressState.totalPages - 1, Number(index) || 0));
+        const partner = spreadPartnerFor(clamped);
+        progressState.currentIndex = clamped;
+
+        pageSlots().forEach((slot) => {
+          const slotIndex = Number.parseInt(slot.getAttribute("data-page-index"), 10);
+          const active = slotIndex === clamped || (partner !== null && slotIndex === partner);
+          if (!active) resetSegmentPresentation(slot);
+          slot.classList.toggle("is-active-page", active);
+          slot.classList.toggle("is-spread-page", partner !== null && active);
+        });
+        readerContainer.classList.toggle("reader-spread-active", partner !== null);
+
+        requestPageRender?.(clamped, "visible");
+        if (partner !== null) requestPageRender?.(partner, "visible");
+
+        applySegmentPresentation(clamped, options.segmentEntry || null);
+        updatePageIndicator(clamped);
+        applyLastReadHighlight();
+        updatePageNavState(clamped);
+        updateSegmentStatus();
+        updateReadingProgress();
+        if (options.announce) announcePage(clamped, partner);
+        scheduleProgressSave();
+      }
+
+      // Programmatic reader jumps must not animate: a smooth scroll would let
+      // the debounced progress save record an intermediate page.
+      function scrollSlotIntoView(slot) {
+        if (!slot) return;
+        const root = document.documentElement;
+        const previous = root?.style?.scrollBehavior;
+        if (root?.style) root.style.scrollBehavior = "auto";
+        slot.scrollIntoView({ block: "start" });
+        if (root?.style) root.style.scrollBehavior = previous || "";
+      }
+
+      function goToPage(index, options = {}) {
+        if (!progressState.totalPages) return;
+        const clamped = Math.max(0, Math.min(progressState.totalPages - 1, Number(index) || 0));
+        if (isPagedMode()) {
+          renderPagedPage(clamped, options);
+          return;
+        }
+        progressState.currentIndex = clamped;
+        scrollSlotIntoView(pageSlots()[clamped]);
+        updatePageIndicator(clamped);
+        applyLastReadHighlight();
+        scheduleProgressSave();
+      }
+
+      function navigatePage(direction) {
+        if (!isPagedMode() || !progressState.totalPages) return;
+        const index = progressState.currentIndex;
+        try { readerContainer.focus({ preventScroll: true }); } catch { /* older browsers */ }
+
+        // Segments of the current tall page come before crossing the page
+        // boundary, in both LTR and RTL (reading a tall image is top→bottom).
+        if (activeSegment && activeSegment.count > 1) {
+          if (direction > 0 && activeSegment.index < activeSegment.count - 1) {
+            segmentPositions.set(index, activeSegment.index + 1);
+            renderPagedPage(index);
+            announceSegment(index);
+            return;
+          }
+          if (direction < 0 && activeSegment.index > 0) {
+            segmentPositions.set(index, activeSegment.index - 1);
+            renderPagedPage(index);
+            announceSegment(index);
+            return;
+          }
+        }
+
+        const range = spreadRangeFor(index);
+        const start = range ? range.start : index;
+        const end = range ? range.end : index;
+        const target = direction > 0 ? end + 1 : start - 1;
+        if (target < 0 || target >= progressState.totalPages) return;
+        renderPagedPage(target, { announce: true, segmentEntry: direction > 0 ? "first" : "last" });
+      }
+
+      function applyReadingModeLayout(logicalPage) {
+        applyModeChrome();
+        if (isPagedMode()) {
+          renderPagedPage(logicalPage);
+          return;
+        }
+        pageSlots().forEach((slot) => {
+          slot.classList.remove("is-active-page", "is-spread-page");
+          resetSegmentPresentation(slot);
+        });
+        readerContainer.classList.remove("reader-spread-active");
+        activeSegment = null;
+        updateSegmentStatus();
+        progressState.currentIndex = logicalPage;
+        updatePageIndicator(logicalPage);
+        applyLastReadHighlight();
+        updateReadingProgress();
+        scheduleProgressSave();
+        const slot = pageSlots()[logicalPage];
+        if (slot) setTimeout(() => scrollSlotIntoView(slot), 0);
+      }
+
+      function setReadingMode(mode) {
+        const next = READING_MODES.includes(mode) ? mode : "strip";
+        const current = progressState.totalPages
+          ? (isPagedMode() ? progressState.currentIndex : computeCurrentPageIndex())
+          : 0;
+        readingMode = next;
+        modeSelect.value = next;
+        localStorage.setItem(MODE_STORAGE_KEY, next);
+        spreadToggleWrapper.hidden = next === "strip";
+        if (progressState.totalPages) applyReadingModeLayout(current);
+      }
+
+      function setSpreadEnabled(enabled) {
+        spreadEnabled = Boolean(enabled);
+        spreadToggle.checked = spreadEnabled;
+        localStorage.setItem(SPREAD_STORAGE_KEY, String(spreadEnabled));
+        if (isPagedMode() && progressState.totalPages) {
+          renderPagedPage(progressState.currentIndex);
+        } else {
+          updatePageIndicator(progressState.currentIndex);
+        }
       }
 
       if (chapter.cbz) {
@@ -347,6 +813,7 @@ document.addEventListener("DOMContentLoaded", () => {
                   if (imageElement.naturalWidth > 0 && imageElement.naturalHeight > 0) {
                     container.style.aspectRatio = `${imageElement.naturalWidth} / ${imageElement.naturalHeight}`;
                   }
+                  refreshSpreadLayout();
                 };
 
                 imageElement.onerror = (e) => {
@@ -364,6 +831,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 imagesLoaded++;
               }
             }
+
+            requestPageRender = (pageIndex) => {
+              if (Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < totalImages) {
+                renderPage(pageIndex);
+              }
+            };
 
             // Load initial batch
             for (let i = 0; i < INITIAL_LOAD; i++) {
@@ -413,6 +886,27 @@ document.addEventListener("DOMContentLoaded", () => {
         status.textContent = "Loading chapter…";
         readerContainer.append(status);
 
+        // Session media cache indicator: compact visible text plus a separate
+        // live region that only announces meaningful state changes.
+        const cacheStatus = document.createElement("span");
+        cacheStatus.className = "reader-cache-status";
+        cacheStatus.hidden = true;
+        cacheStatus.setAttribute("aria-hidden", "true");
+        const cacheAnnouncer = document.createElement("span");
+        cacheAnnouncer.className = "reader-visually-hidden";
+        cacheAnnouncer.setAttribute("role", "status");
+        cacheAnnouncer.setAttribute("aria-live", "polite");
+        controls.append(cacheStatus, cacheAnnouncer);
+
+        const setCacheStatus = (text, state) => {
+          cacheStatus.hidden = false;
+          cacheStatus.textContent = text;
+          if (state) cacheStatus.dataset.state = state;
+        };
+
+        const cacheApi = window.FantomixxSessionCache;
+        let sessionCache = null;
+
         const controller = new AbortController();
         b2AbortController = controller;
         const readerToken = ++b2ReaderGeneration;
@@ -430,12 +924,121 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!pages.length) throw new Error("Chapter manifest contains no pages.");
 
             status.remove();
-            
+
+            // Version is part of the cache identity; the manifest page URL
+            // carries it even when the manifest projection does not.
+            const versionMatch = typeof pages[0]?.pageUrl === "string" ? pages[0].pageUrl.match(/[?&]v=(\d+)/) : null;
+            const manifestVersion = Number.isInteger(manifest.version) && manifest.version > 0
+              ? manifest.version
+              : (versionMatch ? Number(versionMatch[1]) : 1);
+
+            const updateCacheIndicator = (info = {}) => {
+              const cached = Number.isInteger(info.cached) ? info.cached : 0;
+              const total = Number.isInteger(info.total) ? info.total : pages.length;
+              if (info.complete) {
+                setCacheStatus("Available offline this session", "complete");
+                if (cacheAnnouncer.textContent !== "Chapter available offline for this session.") {
+                  cacheAnnouncer.textContent = "Chapter available offline for this session.";
+                }
+                return;
+              }
+              const limited = info.limited ? " · storage full" : "";
+              setCacheStatus(`Saving offline… ${cached}/${total}${limited}`, info.limited ? "limited" : "saving");
+            };
+
+            if (cacheApi && typeof cacheApi.open === "function") {
+              try {
+                sessionCache = await cacheApi.open();
+                if (readerToken !== b2ReaderGeneration) {
+                  sessionCache.dispose();
+                  sessionCache = null;
+                  return;
+                }
+                sessionCache.beginChapter({
+                  comicId: comic.id,
+                  chapterId: chapter.id,
+                  version: manifestVersion,
+                  pages: pages.map((page) => ({
+                    index: page.index,
+                    pageUrl: page.pageUrl || `/api/chapters/${encodeURIComponent(chapter.id)}/pages/${page.index}`,
+                    sha256: page.sha256,
+                    size: page.size,
+                    contentType: page.contentType
+                  })),
+                  onProgress: updateCacheIndicator,
+                  onUnavailable: () => {
+                    const completeness = sessionCache?.getCompleteness();
+                    if (completeness && !completeness.complete) {
+                      setCacheStatus(`Saving offline… ${completeness.cached}/${completeness.total} · storage full`, "limited");
+                    }
+                  }
+                });
+              } catch (error) {
+                console.warn("Session media cache is unavailable:", error);
+                try { sessionCache?.dispose(); } catch { /* already closed */ }
+                sessionCache = null;
+              }
+            }
+            if (!sessionCache) {
+              setCacheStatus("Session cache unavailable", "unavailable");
+              cacheAnnouncer.textContent = "Session cache unavailable; pages will load from the network.";
+            }
+
             const slots = [];
-            const renderPage = (pageIndex) => {
-              const slot = slots[pageIndex];
+            const pageMediaUrl = (pageIndex) =>
+              pages[pageIndex]?.pageUrl || `/api/chapters/${encodeURIComponent(chapter.id)}/pages/${pageIndex}`;
+            const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+            const showPageError = (slot, pageIndex, error) => {
+              if (!slot || slot.errorEl) return;
+              const wrap = document.createElement("div");
+              wrap.className = "reader-page-error";
+              wrap.setAttribute("role", "alert");
+              const message = document.createElement("p");
+              if (error?.code === "IntegrityError") {
+                message.textContent = `Page ${pageIndex + 1} failed its integrity check and was not saved.`;
+              } else if (error?.code === "QuotaExceeded") {
+                message.textContent = `Page ${pageIndex + 1} could not be saved for offline reading.`;
+              } else if (error?.code === "NetworkError" || error?.code === "HttpError" || isOffline()) {
+                message.textContent = isOffline()
+                  ? `Page ${pageIndex + 1} is not available offline. Reconnect, then retry.`
+                  : `Page ${pageIndex + 1} could not be loaded. Check your connection and retry.`;
+              } else {
+                message.textContent = `Page ${pageIndex + 1} could not be loaded.`;
+              }
+              const retry = document.createElement("button");
+              retry.type = "button";
+              retry.className = "reader-control";
+              retry.textContent = "Retry";
+              retry.addEventListener("click", () => {
+                wrap.remove();
+                slot.errorEl = null;
+                slot.loading = false;
+                if (sessionCache) {
+                  slot.loading = true;
+                  sessionCache.retryPage(pageIndex).then((result) => {
+                    if (readerToken !== b2ReaderGeneration) return;
+                    const url = result.getObjectUrl ? result.getObjectUrl() : null;
+                    if (url) slot.image.src = url;
+                    else slot.loading = false;
+                  }).catch((retryError) => {
+                    slot.loading = false;
+                    if (readerToken !== b2ReaderGeneration || retryError?.code === "Aborted") return;
+                    showPageError(slot, pageIndex, retryError);
+                  });
+                } else {
+                  loadPageIntoSlot(slot, pageIndex, "visible");
+                }
+              });
+              wrap.append(message, retry);
+              slot.container.append(wrap);
+              slot.errorEl = wrap;
+            };
+
+            const loadPageIntoSlot = (slot, pageIndex, priority) => {
+              if (!slot || slot.loaded || slot.loading) return;
               const page = pages[pageIndex];
-              if (!slot || !page || slot.loaded || slot.loading) return;
+              if (!page) return;
               slot.loading = true;
               const img = slot.image;
               img.onload = () => {
@@ -443,37 +1046,48 @@ document.addEventListener("DOMContentLoaded", () => {
                 slot.loaded = true;
                 slot.container.classList.add("is-loaded");
                 if (slot.errorEl) { slot.errorEl.remove(); slot.errorEl = null; }
+                refreshSpreadLayout();
               };
               img.onerror = () => {
                 slot.loading = false;
                 slot.loaded = false;
                 img.removeAttribute("src");
-                if (slot.errorEl) return;
-                const wrap = document.createElement("div");
-                wrap.className = "reader-page-error";
-                wrap.setAttribute("role", "alert");
-                const message = document.createElement("p");
-                message.textContent = `Page ${pageIndex + 1} could not be loaded.`;
-                const retry = document.createElement("button");
-                retry.type = "button";
-                retry.className = "reader-control";
-                retry.textContent = "Retry";
-                retry.addEventListener("click", () => {
-                  wrap.remove();
-                  slot.errorEl = null;
-                  renderPage(pageIndex);
-                });
-                wrap.append(message, retry);
-                slot.container.append(wrap);
-                slot.errorEl = wrap;
+                if (sessionCache) sessionCache.invalidatePage(pageIndex).catch(() => {});
+                showPageError(slot, pageIndex, { code: "ImageError" });
               };
               img.loading = pageIndex === 0 ? "eager" : "lazy";
               img.decoding = "async";
               if (pageIndex === 0) {
                 try { img.fetchPriority = "high"; } catch { /* older browsers */ }
               }
-              img.src = page.pageUrl || `/api/chapters/${encodeURIComponent(chapter.id)}/pages/${pageIndex}`;
+              if (!sessionCache) {
+                // Existing direct image path, kept as the explicit fallback.
+                img.src = pageMediaUrl(pageIndex);
+                return;
+              }
+              sessionCache.requestPage(pageIndex, { priority }).then((result) => {
+                if (readerToken !== b2ReaderGeneration) return;
+                const url = result.getObjectUrl ? result.getObjectUrl() : null;
+                if (url) img.src = url;
+                else {
+                  slot.loading = false;
+                  showPageError(slot, pageIndex, { code: "CacheUnavailable" });
+                }
+              }).catch((error) => {
+                slot.loading = false;
+                if (readerToken !== b2ReaderGeneration || error?.code === "Aborted") return;
+                showPageError(slot, pageIndex, error);
+              });
             };
+
+            const renderPage = (pageIndex, priority = "background") => {
+              const slot = slots[pageIndex];
+              const page = pages[pageIndex];
+              if (!slot || !page || slot.loaded || slot.loading) return;
+              loadPageIntoSlot(slot, pageIndex, priority);
+            };
+            chapterPagesMeta = pages;
+            requestPageRender = (pageIndex, priority) => renderPage(pageIndex, priority || "visible");
 
             pages.forEach((page, pageIndex) => {
               const container = document.createElement("div");
@@ -500,21 +1114,38 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (!Number.isInteger(pageIndex)) return;
                 observer.unobserve(entry.target);
                 for (let i = pageIndex; i < Math.min(pageIndex + 5, pages.length); i += 1) {
-                  renderPage(i);
+                  renderPage(i, "visible");
                 }
               });
             }, { rootMargin: "300px" });
             slots.forEach((slot) => observer.observe(slot.container));
 
-            renderPage(0);
+            renderPage(0, "visible");
+            // Warm the rest of the chapter in canonical order. The cache
+            // promotes visible/nearby pages ahead of this background work and
+            // never runs more than two fetches at once.
+            if (sessionCache) sessionCache.prefetchChapter();
+
+            window.addEventListener("online", () => {
+              sessionCache?.resumeBackground();
+            });
+
             window.addEventListener("pagehide", () => {
               controller.abort();
               observer?.disconnect();
+              if (sessionCache) {
+                sessionCache.dispose();
+                sessionCache = null;
+              }
             }, { once: true });
 
             document.dispatchEvent(new Event("chapterLoaded"));
           } catch (err) {
             if (readerToken !== b2ReaderGeneration || controller.signal.aborted) return;
+            if (sessionCache) {
+              sessionCache.dispose();
+              sessionCache = null;
+            }
             console.error("Error loading B2 chapter:", err);
             status.className = "reader-error";
             status.setAttribute("role", "alert");
@@ -595,12 +1226,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Restore: the saved page slot is the primary anchor once it has a
         // usable layout; the saved pixel offset is the compatibility fallback.
+        modeSelect.value = readingMode;
+        spreadToggle.checked = spreadEnabled;
+        applyModeChrome();
+
         const savedScroll = localStorage.getItem(scrollKey);
         const pixelFallback = () => {
           const y = Number.parseInt(savedScroll, 10);
           if (Number.isFinite(y)) window.scrollTo(0, y);
         };
-        if (hasSavedIndex) {
+        if (isPagedMode()) {
+          // Paged modes restore the canonical index directly; hidden pages
+          // cannot be positioned with scrollIntoView.
+          renderPagedPage(progressState.currentIndex);
+        } else if (hasSavedIndex) {
           const attemptRestore = (attemptsLeft) => {
             const slot = [...document.querySelectorAll(".reader-page-slot")]
               .find((el) => el.getAttribute("data-page-index") === String(savedProgress));
@@ -644,6 +1283,7 @@ document.addEventListener("DOMContentLoaded", () => {
       let topScrollTimer;
 
       window.addEventListener("scroll", () => {
+        if (isPagedMode()) return;
         if (!autoNavToggle.checked || switched) return;
 
         const nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 50;
@@ -682,6 +1322,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
       document.addEventListener("keydown", (e) => {
         if (e.target.closest?.("input, select, textarea, button, a") || e.altKey || e.ctrlKey || e.metaKey) return;
+
+        // Paged modes own the horizontal keys and Space while reading; strip
+        // mode keeps the pre-existing chapter-navigation behaviour below.
+        if (isPagedMode() && progressState.totalPages) {
+          const isSpace = e.key === " " || e.key === "Spacebar" || e.code === "Space";
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft" || isSpace) {
+            e.preventDefault();
+            if (isSpace) {
+              if (!e.repeat) navigatePage(1);
+            } else if (e.key === "ArrowRight") {
+              navigatePage(readingMode === "paged-RTL" ? -1 : 1);
+            } else {
+              navigatePage(readingMode === "paged-RTL" ? 1 : -1);
+            }
+            return;
+          }
+        }
 
         if (e.key === "ArrowRight" && currentIndex < chapters.length - 1) {
           const nextChapter = chapters[currentIndex + 1];
