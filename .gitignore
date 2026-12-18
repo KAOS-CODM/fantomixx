@@ -47,3 +47,7 @@ functions/test_admin_shell.js
 functions/test_admin_comics.js
 functions/test_admin_chapters.js
 functions/test_admin_users.js
+functions/test_manifest_cache.js
+functions/test_session_cache.js
+functions/test_reading_modes.js
+functions/test_support/
