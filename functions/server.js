@@ -11,8 +11,10 @@ import bodyParser from 'body-parser';
 import { pb, createPocketBaseClient } from './pb.js';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { downloadB2Object } from './storage/b2.js';
+import { buildManifestCacheKey, createManifestCache } from './storage/manifestCache.js';
 import { buildB2Prefix, DEFAULT_CBZ_LIMITS, detectPageOrderAnomalies, ingestCbzFile, inspectCbz, validateManifest } from './storage/cbzIngest.js';
 import { verifyB2Chapter } from './storage/b2Verify.js';
 import { registerEngagementRoutes } from './engagement.js';
@@ -477,6 +479,10 @@ function chapterReaderFields(chapter, req) {
 }
 
 const B2_MANIFEST_COLLECT_CAP_BYTES = 5 * 1024 * 1024;
+// Validated manifests are immutable per chapter/version identity. A short TTL
+// plus an LRU bound keeps repeated page requests from re-downloading the same
+// manifest while never serving an entry beyond its identity.
+const b2ManifestCache = createManifestCache({ ttlMs: 5 * 60 * 1000, maxEntries: 50 });
 
 function codedReaderError(code, message) {
   const error = new Error(message);
@@ -502,7 +508,7 @@ async function collectManifestBytes(stream) {
 // Download and validate the manifest for a resolved B2 chapter. The parsed
 // manifest must agree with the authoritative PocketBase record (comic,
 // chapter, version, page count, original key) before any page is served.
-async function getValidatedB2Manifest(chapter, resolution) {
+async function loadValidatedB2Manifest(chapter, resolution) {
   const stream = await downloadB2Object(resolution.manifestKey);
   const bytes = await collectManifestBytes(stream);
   let manifest;
@@ -530,6 +536,19 @@ async function getValidatedB2Manifest(chapter, resolution) {
     }
   }
   return manifest;
+}
+
+// Reader-facing retrieval: a validated manifest is reused only for the exact
+// same chapter/version/record revision/page count identity.
+async function getValidatedB2Manifest(chapter, resolution) {
+  const key = buildManifestCacheKey({
+    chapterId: chapter.id,
+    version: resolution.version,
+    manifestKey: resolution.manifestKey,
+    chapterUpdated: typeof chapter.updated === 'string' ? chapter.updated : '',
+    pageCount: resolution.pageCount
+  });
+  return b2ManifestCache.get(key, () => loadValidatedB2Manifest(chapter, resolution));
 }
 
 async function loadChapterForReader(chapterId) {
@@ -603,15 +622,15 @@ app.get('/api/comics/:id', async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Fetch comic
-    const comic = await pb.collection('comics').getOne(id);
+    // Fetch the comic and its chapters concurrently; both are independent.
+    const [comic, chapters] = await Promise.all([
+      pb.collection('comics').getOne(id),
+      pb.collection('chapters').getFullList({
+        filter: `comic_id = "${id}"`,
+        sort: '+order'
+      })
+    ]);
     if (!comic) return res.status(404).json({ error: 'Comic not found' });
-
-    // Fetch chapters
-    const chapters = await pb.collection('chapters').getFullList({
-      filter: `comic_id = "${id}"`,
-      sort: '+order'
-    });
 
     // Map chapters to reader storage fields: legacy PocketBase CBZ URL, or
     // backend-mediated B2 manifest/page delivery (never a public B2 URL).
@@ -659,11 +678,13 @@ app.get('/api/chapters/:chapterId/manifest', async (req, res) => {
     chapterId: chapter.id,
     comicId: chapter.comic_id,
     storageProvider: 'b2',
+    version: manifest.version,
     pageCount: manifest.pageCount,
     pages: manifest.pages.map((page) => ({
       index: page.index,
       contentType: page.contentType,
       size: page.size,
+      sha256: page.sha256,
       width: page.width,
       height: page.height,
       pageUrl: `/api/chapters/${encodeURIComponent(chapter.id)}/pages/${page.index}?v=${manifest.version}`
@@ -971,11 +992,21 @@ app.get('/api/files/:collection/:record/:filename', async (req, res) => {
     }
     const contentType = response.headers.get('content-type');
     if (contentType) res.set('Content-Type', contentType);
+    const contentLength = response.headers.get('content-length');
+    if (contentLength) res.set('Content-Length', contentLength);
     res.set('Cache-Control', 'public, max-age=86400');
-    res.send(Buffer.from(await response.arrayBuffer()));
+    if (!response.body) {
+      res.end();
+      return undefined;
+    }
+    // Stream instead of buffering the whole file in memory.
+    await pipeline(Readable.fromWeb(response.body), res);
+    return undefined;
   } catch (error) {
     console.error('Public file proxy failed:', error.message || error);
-    res.sendStatus(502);
+    if (!res.headersSent) return res.sendStatus(502);
+    res.destroy();
+    return undefined;
   }
 });
 
